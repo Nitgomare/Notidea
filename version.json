@@ -1,6 +1,6 @@
 {
-  "version": "3.2.2",
-  "notes": "3.2.2：关闭窗口仍到托盘；托盘退出清理本应用后台服务，更新中保护退出，避免文件占用及误杀其他Node。",
+  "version": "3.2.3",
+  "notes": "3.2.3：优化批注交互，修复数量与提醒同步、加载乱序、删除失败反馈及焦点抢占。",
   "url": "https://github.com/Nitgomare/Notidea/releases/latest",
-  "released_at": "2026-11-17"
+  "released_at": "2026-11-28"
 }

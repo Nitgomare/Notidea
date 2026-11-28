@@ -41,7 +41,7 @@ jobs:
         run: |
           node tools/mac-platform-test.js
           node tools/build-macos-test.js
-          node --test tools/shell-lifecycle-test.js tools/mac-shell-test.js
+          node --test tools/shell-lifecycle-test.js tools/mac-shell-test.js tools/interaction-test.js tools/comment-interaction-test.js
       - name: Build app archive and DMG
         run: bash tools/build-macos.sh --arch '${{ matrix.arch }}' --dmg
       - name: Upload packages

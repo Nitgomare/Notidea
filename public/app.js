@@ -2045,25 +2045,52 @@ function hideMemoMenu() {
 }
 
 /* ---------------- 批注 ---------------- */
+const commentLoads = new WeakMap();
+const commentDeleting = new Set();
+
+function syncCommentCount(card, count) {
+  const id = Number(card.dataset.id);
+  count = Math.max(0, Array.isArray(count) ? count.length : Number(count) || 0);
+  const memo = state.memos.find((m) => m.id === id);
+  if (memo) memo.comments = count;
+  let badge = card.querySelector('.memo-comment-count');
+  if (!count) { if (badge) badge.remove(); return; }
+  if (!badge) {
+    const head = card.querySelector('.memo-head');
+    if (!head) return;
+    badge = document.createElement('button');
+    badge.className = 'memo-comment-count';
+    badge.dataset.act = 'comment-toggle';
+    badge.title = '批注';
+    head.insertBefore(badge, head.querySelector('.memo-back, .memo-words'));
+  }
+  badge.textContent = '✎ ' + count;
+}
+
 async function toggleCommentBox(card, forceOpen) {
   const box = card.querySelector('.comment-box');
   if (!box) return;
   if (!forceOpen && !box.hidden) { box.hidden = true; return; }
   box.hidden = false;
-  await loadComments(card);
   const input = box.querySelector('input');
-  if (input) input.focus();
+  if (input && card.isConnected) input.focus();
+  await loadComments(card);
 }
 
 async function loadComments(card) {
   const id = Number(card.dataset.id);
   const box = card.querySelector('.comment-box');
   const list = box.querySelector('.comment-list');
+  const version = (commentLoads.get(card) || 0) + 1;
+  commentLoads.set(card, version);
   try {
     const { comments } = await api('/api/memos/' + id + '/comments');
+    if (commentLoads.get(card) !== version || !card.isConnected) return;
     renderComments(list, comments);
+    syncCommentCount(card, comments.length);
   } catch (e) {
-    list.innerHTML = '<span class="muted small">' + escapeHtml(e.message) + '</span>';
+    if (commentLoads.get(card) !== version || !card.isConnected) return;
+    list.innerHTML = '<span class="muted small">批注加载失败：' + escapeHtml(e.message) + '（重新展开可重试）</span>';
   }
 }
 
@@ -2083,9 +2110,26 @@ function renderComments(list, comments) {
   list.querySelectorAll('.comment-del').forEach((b) => {
     b.onclick = async (ev) => {
       const item = ev.target.closest('.comment-item');
-      await api('/api/comments/' + item.dataset.cid, { method: 'DELETE' });
-      await loadComments(list.closest('.memo'));
-      await refreshBootstrap();
+      const cid = item.dataset.cid;
+      if (commentDeleting.has(cid)) return;
+      const card = list.closest('.memo');
+      commentDeleting.add(cid);
+      b.disabled = true;
+      let deleted = false;
+      try {
+        await api('/api/comments/' + cid, { method: 'DELETE' });
+        deleted = true;
+        commentLoads.set(card, (commentLoads.get(card) || 0) + 1);
+        const memo = state.memos.find((m) => m.id === Number(card.dataset.id));
+        if (memo) syncCommentCount(card, (Array.isArray(memo.comments) ? memo.comments.length : Number(memo.comments) || 0) - 1);
+        item.remove();
+        await Promise.all([loadComments(card), refreshReminderCount(), refreshBootstrap()]);
+      } catch (e) {
+        toast((deleted ? '批注已删除，刷新失败：' : '批注删除失败：') + e.message);
+      } finally {
+        commentDeleting.delete(cid);
+        b.disabled = false;
+      }
     };
   });
 }
@@ -2102,16 +2146,16 @@ async function sendComment(card) {
   const button = box.querySelector('[data-act="comment-send"]');
   commentSaving.add(id);
   button.disabled = true;
+  let saved = false;
   try {
     const { memo } = await api('/api/memos/' + id + '/comments', { method: 'POST', body: { content: text } });
+    saved = true;
     if (input.value === original) input.value = '';
-    if (memo) {
-      const cur = state.memos.find((m) => m.id === id);
-      if (cur) cur.comments = memo.comments;
-    }
-    await loadComments(card);
+    commentLoads.set(card, (commentLoads.get(card) || 0) + 1);
+    if (memo) syncCommentCount(card, memo.comments);
     toast('批注已保存');
-  } catch (e) { toast('批注保存失败：' + e.message); }
+    await Promise.all([loadComments(card), refreshReminderCount()]);
+  } catch (e) { toast((saved ? '批注已保存，刷新失败：' : '批注保存失败：') + e.message); }
   finally { commentSaving.delete(id); button.disabled = false; }
 }
 

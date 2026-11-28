@@ -28,7 +28,7 @@ test('memo save locks duplicate POST and preserves new text/files/reminder', asy
 test('comment save locks by memo and preserves replacement draft', async () => {
   const request = deferred(); let calls = 0; const input = { value: 'old' }, button = {};
   const card = { dataset: { id: '1' }, querySelector: () => ({ querySelector: (s) => s === 'input' ? input : button }) };
-  const h = harness(part('const commentSaving = new Set();', '/* ---------------- 单条笔记模式'), { api: () => { calls++; return request.promise; }, state: { memos: [] }, loadComments: async () => {}, card });
+  const h = harness(part('const commentSaving = new Set();', '/* ---------------- 单条笔记模式'), { api: () => { calls++; return request.promise; }, state: { memos: [] }, commentLoads: new WeakMap(), loadComments: async () => {}, refreshReminderCount: async () => {}, card });
   const first = h.run('sendComment(card)'); await h.run('sendComment(card)'); input.value = 'new'; request.resolve({}); await first;
   assert.equal(calls, 1); assert.equal(input.value, 'new'); assert.equal(button.disabled, false);
 });
