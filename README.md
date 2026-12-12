@@ -2,7 +2,7 @@
 
 **还没想好，也值得记下。**
 
-拾念是一个开源的桌面笔记本。你可以记下一段散步时听到的声音，几周后再回来，看看它有没有变成一篇文章。支持 Windows 和 macOS。
+拾念是一款免费开源的 Windows 桌面笔记应用。你可以记下一段散步时听到的声音，几周后再回来，看看它有没有变成一篇文章。
 
 ![拾念桌面与拾念对话，使用示例笔记](design/notidea/interface-preview.png)
 
@@ -25,8 +25,7 @@
 
 ## 下载与使用
 
-- **Windows**　[下载最新版本](https://github.com/Nitgomare/Notidea/releases/latest)。使用 `install-notidea.exe` 安装，或解压完整包后运行 `start-desktop.cmd`。已有用户可以在设置中检查更新。
-- **macOS**　在 [发布列表](https://github.com/Nitgomare/Notidea/releases) 找到对应版本的 macOS 发布页，按芯片选择 arm64 或 x64 的 DMG。应用采用临时签名，未经 Apple 公证，首次打开时可能被系统拦截。详见 [Mac 说明](tools/README-macos.md)。
+[下载 Windows x64 最新版本](https://github.com/Nitgomare/Notidea/releases/latest)。使用 `install-notidea.exe` 安装，或解压完整包后运行 `start-desktop.cmd`。已有用户可以在设置中检查更新。
 
 ## 数据与隐私
 
