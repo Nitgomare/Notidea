@@ -52,16 +52,28 @@ test('dialog submit prevents default synchronously and stays open on failure', a
   request.reject(new Error('offline')); await pending;
   assert.equal(h.$('#settings').closed, undefined); assert.equal(h.$('#btn-cfg-save').disabled, false);
 });
-test('AI superseding request aborts old stream and ignores stale completion', async () => {
-  const requests = []; const h = harness(part("let currentAi = { skill: null", '/* 右侧面板默认'), {
-    state: { llm: { hasKey: true } }, makeMdPainter: (el) => (text) => { el.innerHTML = text; }, escapeHtml: String,
+test('New chat aborts the old stream and ignores stale completion', async () => {
+  const requests = [], replies = [];
+  const h = harness(part('async function streamAi', '/* ---------------- 标签建议'), {
+    state: { llm: { hasKey: true } },
+    makeMdPainter: () => text => replies.push(text),
+    document: { createElement: () => ({ classList: { add() {} } }) },
     fetch: (url, options) => { const d = deferred(); requests.push({ ...d, options }); return d.promise; },
   });
-  const old = h.run("runAi('ask')"), current = h.run("runAi('ask')");
+  h.$('#rail-tabs').querySelectorAll = () => [];
+  h.$('#rail-welcome').remove = () => {};
+  h.$('#ask-input').focus = () => {};
+  Object.assign(h.$('#rail-body'), { replaceChildren() {}, appendChild() {} });
+  const old = h.run("sendTurn('ask', 'old')");
+  h.run('resetRail()');
+  const current = h.run("sendTurn('ask', 'new')");
   assert.equal(requests[0].options.signal.aborted, true);
-  const response = (text) => { let read = false; return { ok: true, body: { getReader: () => ({ read: async () => read ? { done: true } : (read = true, { value: Buffer.from('data: ' + JSON.stringify({ delta: text }) + '\n\n'), done: false }) }) } }; };
-  requests[1].resolve(response('new')); await current; requests[0].resolve(response('old')); await old;
-  assert.equal(h.run('currentAi.text'), 'new'); assert.equal(h.$('#rail-body').innerHTML, 'new');
+  const response = text => new Response('data: ' + JSON.stringify({ delta: text }) + '\n\ndata: {"done":true}\n\n');
+  requests[1].resolve(response('new')); await current;
+  requests[0].resolve(response('old')); await old;
+  assert.equal(h.run('railHistory.length'), 1);
+  assert.match(h.run('railHistory[0]'), /AI：new/);
+  assert.ok(!replies.includes('old'));
 });
 test('tag submit blocks native close and retains failed edits', async () => {
   const request = deferred();

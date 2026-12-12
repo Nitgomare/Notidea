@@ -1,6 +1,6 @@
 {
-  "version": "3.2.3",
-  "notes": "3.2.3：优化批注交互，修复数量与提醒同步、加载乱序、删除失败反馈及焦点抢占。",
+  "version": "3.3.0",
+  "notes": "3.3.0 右下角默认进入对话，重做 AI 洞察与日、周、月、年回顾。改进批注、提醒、搜索、筛选、导出及数据迁移。",
   "url": "https://github.com/Nitgomare/Notidea/releases/latest",
-  "released_at": "2026-11-28"
+  "released_at": "2026-12-12"
 }

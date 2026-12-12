@@ -18,7 +18,7 @@ Write-Host ("冒烟检查: " + $AppDir)
 
 # ---- 1) 关键文件在不在 ----
 $need = @('server.js', 'db.js', 'llm.js', 'version.js', 'package.json', 'public\index.html', 'public\app.js',
-  'electron\main.js', 'electron\preload.js', 'assets\notidea.ico', 'prompts\insights\default.md')
+  'lib\ai-context.js', 'public\icons.svg', 'public\lake.svg', 'public\orbit.svg', 'electron\main.js', 'electron\preload.js', 'assets\notidea.ico', 'prompts\insights\default.md')
 foreach ($f in $need) {
   if (Test-Path (Join-Path $AppDir $f)) { Ok ("文件 " + $f) } else { Bad ("缺少 " + $f) }
 }
@@ -71,7 +71,8 @@ if (-not $up) {
     $p = @($ins.perspectives)
     $slug = @($p | Where-Object { $_.name -eq $_.id })
     $other = @($p | Where-Object { $_.category -eq '其它' })
-    if ($p.Count -ge 20) { Ok ("视角数量 " + $p.Count) } else { Bad ("视角数量偏少: " + $p.Count) }
+    $missing = @('default','changes','connections','decisions','open-loops','questions' | Where-Object { $_ -notin $p.id })
+    if (!$missing.Count) { Ok '六种洞察任务齐全' } else { Bad ("缺失洞察任务 " + ($missing -join ', ')) }
     if ($slug.Count -eq 0) { Ok '视角名称都是中文标题' } else { Bad ("有 " + $slug.Count + " 个视角名称退化成文件名，例: " + $slug[0].id) }
     if ($other.Count -eq 0) { Ok '视角分类都已解析' } else { Bad ("有 " + $other.Count + " 个视角分类是「其它」") }
     $noRange = @($p | Where-Object { -not $_.range })

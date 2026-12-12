@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 204" fill="none">
+  <defs>
+    <radialGradient id="sky">
+      <stop stop-color="#ffd9ad" stop-opacity=".92"/>
+      <stop offset=".44" stop-color="#ffddd0" stop-opacity=".6"/>
+      <stop offset=".75" stop-color="#e1d9ff" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#d0ceff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffab77"/><stop offset="1" stop-color="#ffdb97"/>
+    </linearGradient>
+    <linearGradient id="far" x2="0" y2="1">
+      <stop stop-color="#aaa3db"/><stop offset="1" stop-color="#e5def7"/>
+    </linearGradient>
+    <linearGradient id="near" x2="0" y2="1">
+      <stop stop-color="#736eb8"/><stop offset="1" stop-color="#aaa8dc"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#c4dfe5"/><stop offset="1" stop-color="#e3f4ed" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mist">
+      <stop stop-color="#fff" stop-opacity="0"/><stop offset=".27" stop-color="#fff"/>
+      <stop offset=".76" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="edge"><path fill="url(#mist)" d="M0 0h520v204H0z"/></mask>
+  </defs>
+  <ellipse cx="263" cy="92" rx="255" ry="92" fill="url(#sky)"/>
+  <circle cx="292" cy="74" r="32" fill="url(#sun)"/>
+  <g mask="url(#edge)">
+    <path d="M0 108Q72 73 112 87T162 83Q184 71 218 87T263 96Q284 81 305 88T364 75Q414 36 520 86V135H0Z" fill="url(#far)" opacity=".67"/>
+    <path d="M0 93Q43 107 98 74C150 39 184 110 240 112L336 133H0Z" fill="url(#far)"/>
+    <path d="M520 69C476 65 453 63 406 94C376 111 361 91 323 109Q298 119 252 124L216 136H520Z" fill="#94b6ca"/>
+    <path d="M0 81C77 87 88 112 124 101C158 92 180 117 204 117Q227 117 246 132H0Z" fill="url(#near)"/>
+    <path d="M520 80C474 85 470 120 422 108Q395 101 360 120T287 131H520Z" fill="#65a5a5"/>
+    <path d="M0 132H520V204H0Z" fill="url(#water)"/>
+    <g stroke-linecap="round">
+      <path d="M65 141h104m-65 10h92m131-13h119m-55 11h76m-249-7h30m57 31h57m-158 7h56m-106-14h28" stroke="#98b9cf" opacity=".64" stroke-width="1.6"/>
+      <path d="M231 136h77m-39 5h55m-53 5h28m-43 6h58m-29 6h18m-11 6h31m-42 5h10" stroke="#fff7d8" stroke-width="2"/>
+      <path d="M121 90q44-13 77 8t58 16m57 10q36-25 69-18t87-25" stroke="#ffefd3" stroke-width="1.1"/>
+      <path d="M166 52q10-2 16 6 1-9 13-13m8-12q6 1 9 6 3-6 9-7m-7 30q5-1 9 4 2-5 8-7" stroke="#655c92" stroke-width="1.8"/>
+    </g>
+    <g transform="translate(193,133)">
+      <path d="m0 15 31-8 23 6-21 12-17-2z" fill="#7470b4"/>
+      <path d="m11 14 22-20-6 24z" fill="#fffdf6"/>
+      <path d="m33-6 10 21-16 3z" fill="#ffbe84"/>
+      <path d="m0 15 27 3 27-5-21 12-17-2z" fill="#9185d1"/>
+      <path d="m0 15 27 3 6 7-17-2z" fill="#615c9f"/>
+      <path d="m4 29 23 1m-8 5h19" stroke="#a19aca" opacity=".6" stroke-width="1.6" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

@@ -28,6 +28,7 @@ function currentVersion() {
 const llm = require('./llm');
 
 const PORT = Number(process.env.PORT || 7777);
+const TEST_MODE = !!process.env.NOTIDEA_TEST_DIR;
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const dataDir = require('./lib/data-dir');
@@ -48,7 +49,7 @@ function saveUpload(f) {
   if (!buf.length) throw new Error('文件是空的');
   if (buf.length > 40 * 1024 * 1024) throw new Error('单个文件上限 40MB');
   let ext = UPLOAD_EXT[mime];
-  if (!ext && f.name && f.name.indexOf('.') !== -1) ext = '.' + String(f.name).split('.').pop().slice(0, 6);
+  if (!ext && /\.[a-z0-9]{1,6}$/i.test(f.name || '')) ext = path.extname(f.name);
   const storeName = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + (ext || '.bin');
   fs.writeFileSync(path.join(FILES_DIR, storeName), buf);
   return { name: String(f.name || storeName).slice(0, 120), mime, size: buf.length, storeName };
@@ -103,6 +104,7 @@ function parseRemind(text) {
   const tail = s.slice(at); // 时刻只从 @ 之后找，避免误读正文里的数字
   const ts = parseRemindDay(s);
   if (ts == null) {
+    if (/@(?:\d{4}-|\d{1,2}月)/.test(s)) return null;
     // 只写了时刻（@七点 / @19:30）：今天这个点，已过就算明天
     const c = parseClock(tail.slice(1, 16));
     if (!c) return null;
@@ -116,13 +118,16 @@ function parseRemind(text) {
 function parseRemindDay(text) {
   const s = String(text || '');
   let m = s.match(/@(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 9, 0, 0, 0).getTime();
+  if (m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3], 9);
+    return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d.getTime() : null;
+  }
   m = s.match(/@(\d{1,2})月(\d{1,2})[日号]/);
   if (m) {
     const now = new Date();
     const d = new Date(now.getFullYear(), Number(m[1]) - 1, Number(m[2]), 9, 0, 0, 0);
     if (d.getTime() < now.getTime() - 86400000) d.setFullYear(d.getFullYear() + 1);
-    return d.getTime();
+    return d.getMonth() === +m[1] - 1 && d.getDate() === +m[2] ? d.getTime() : null;
   }
   m = s.match(/@(今天晚上|今晚|今天|明天晚上|明晚|明天|后天|下周[一二三四五六日天]?|下个月)/);
   if (m) {
@@ -140,7 +145,8 @@ function parseRemindDay(text) {
     const map = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 0, '天': 0 };
     const want = map[word.slice(2)] !== undefined ? map[word.slice(2)] : 1;
     const d = new Date(base);
-    const delta = ((want - d.getDay()) + 7) % 7 || 7;
+    // 以周一为一周的起点，先移到下周一，再定位周几。
+    const delta = 7 - ((d.getDay() + 6) % 7) + ((want + 6) % 7);
     d.setDate(d.getDate() + delta);
     return atNine(d);
   }
@@ -275,10 +281,11 @@ const readBody = (req, limit = 8 * 1024 * 1024) => new Promise((resolve, reject)
   const chunks = [];
   req.on('data', (c) => {
     size += c.length;
-    if (size > limit) { reject(new Error('请求体过大')); req.destroy(); return; }
+    if (size > limit) { reject(new Error('请求体过大，请减少本次附件数量')); return; }
     chunks.push(c);
   });
   req.on('end', () => {
+    if (size > limit) return;
     const raw = Buffer.concat(chunks).toString('utf8');
     if (!raw) return resolve({});
     try { resolve(JSON.parse(raw)); } catch { reject(new Error('JSON 解析失败')); }
@@ -286,171 +293,39 @@ const readBody = (req, limit = 8 * 1024 * 1024) => new Promise((resolve, reject)
   req.on('error', reject);
 });
 
-const fmtDate = (ms) => {
-  const d = new Date(ms);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
-const dayStart = (offsetDays = 0) => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime() + offsetDays * 86400000;
-};
-
-function memoLines(memos, withDate = true) {
-  return memos.map((m) => (withDate ? `[${fmtDate(m.created_at)}] ${m.content}` : m.content)).join('\n\n');
-}
-
-function recentContext(limit = 8) {
-  return memoLines(dbm.listMemos({ limit }), true);
-}
-
-/** 洞察范围：全部 / 某个标签 / 最近 N 天 */
-function insightScope(body = {}) {
-  const scope = body.scope || {};
-  const tag = String(scope.tag || '');
-  const days = Math.max(Number(scope.days || 0), 0);
-  const limit = Math.min(Number(scope.limit || 150), 400);
-  let memos;
-  let range;
-  if (days > 0) {
-    memos = dbm.memosBetween(dayStart(-(days - 1)), dayStart(1));
-    range = `最近 ${days} 天`;
-  } else if (tag) {
-    memos = dbm.listMemos({ tag, limit });
-    range = `标签 #${tag}`;
-  } else {
-    memos = dbm.listMemos({ limit });
-    range = '全部笔记';
-  }
-  const picked = memos.slice(-limit);
-  const tagSet = new Set();
-  for (const m of picked) for (const t of m.tags || []) tagSet.add(t);
-  return { picked, range, tag, days, tags: tagSet.size };
-}
-
-function scopeSummary(body = {}) {
-  const s = insightScope(body);
-  const dates = new Set(s.picked.map((m) => new Date(m.created_at).toDateString()));
-  return {
-    count: s.picked.length,
-    tags: s.tags,
-    days: dates.size,
-    range: s.range,
-    scope: { tag: s.tag, days: s.days },
-  };
-}
-
-/** 依据 kind 组装提示词变量 */
-function reportRange(kind, body) {
-  const now = new Date();
-  if (kind === 'report-month') {
-    const y = Number(body.year) || now.getFullYear();
-    const m = Number(body.month) || now.getMonth() + 1;
-    const from = new Date(y, m - 1, 1).getTime();
-    const to = new Date(y, m, 1).getTime();
-    return { from, to, label: y + ' 年 ' + m + ' 月' };
-  }
-  const y = Number(body.year) || now.getFullYear();
-  return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime(), label: y + ' 年' };
-}
-
-function buildVars(kind, body) {
-  const today = new Date().toISOString().slice(0, 10);
-  if (kind === 'insight') {
-    // 1) 针对单条笔记
-    if (body.memoId && !body.perspective) {
-      const memo = dbm.getMemo(Number(body.memoId));
-      if (!memo) throw new Error('笔记不存在');
-      return {
-        content: memo.content,
-        created_at: fmtDate(memo.created_at),
-        context: memoLines(dbm.listMemos({ limit: 6 }).filter((m) => m.id !== memo.id), true),
-      };
-    }
-    // 2) 针对一个范围 + 一个视角（默认洞察 / 价值澄清 / 逆向思考 / 二阶思考 / CBT / MBTI / 自定义）
-    const perspective = String(body.perspective || 'default').replace(/[^a-z0-9-]/gi, '');
-    const s = insightScope(body);
-    if (!s.picked.length) throw new Error('这个范围里还没有笔记');
-    return {
-      count: s.picked.length,
-      range: s.range,
-      tags: s.tags,
-      memos: memoLines(s.picked, true).slice(0, 24000),
-    };
-  }
-  if (kind === 'daily-review') {
-    const memos = dbm.memosBetween(dayStart(), dayStart(1));
-    return {
-      date: today,
-      count: memos.length,
-      memos: memos.length ? memoLines(memos, false) : '（今天还没有记录）',
-      history: memoLines(dbm.memosBetween(dayStart(-7), dayStart(0)).slice(-12), true) || '（暂无更早记录）',
-    };
-  }
-  if (kind === 'random-walk') {
-    const memos = dbm.randomMemos(5);
-    return { memos: memos.length ? memoLines(memos, true) : '（还没有笔记）' };
-  }
-  if (kind === 'tag-suggest') {
-    // 草稿还没保存，前端只传 content；兼容旧的 memoId 调用
-    const memo = body.memoId ? dbm.getMemo(Number(body.memoId)) : null;
-    const content = String(body.content || (memo && memo.content) || '').trim();
-    if (!content) throw new Error('笔记内容为空');
-    return { content, tags: dbm.listTags().slice(0, 40).map((t) => '#' + t.name).join(' ') || '（暂无）' };
-  }
-  if (kind === 'weekly-summary') {
-    const memos = dbm.memosBetween(dayStart(-7), dayStart(1));
-    return { range: `${new Date(dayStart(-7)).toISOString().slice(0, 10)} 至 ${today}`, memos: memos.length ? memoLines(memos, true) : '（本周没有记录）' };
-  }
-  if (kind === 'report-month' || kind === 'report-year') {
-    const { from, to, label } = reportRange(kind, body);
-    const memos = dbm.memosBetween(from, to);
-    if (!memos.length) throw new Error(label + '还没有笔记');
-    const tagSet = new Set();
-    for (const m of memos) for (const t of m.tags) tagSet.add(t);
-    return {
-      label,
-      count: memos.length,
-      tags: tagSet.size,
-      tagList: [...tagSet].map((t) => '#' + t).join(' ') || '（没有标签）',
-      memos: memoLines(memos, true).slice(0, 26000),
-    };
-  }
-  if (kind === 'ask') {
-    const q = String(body.question || '').trim();
-    if (!q) throw new Error('问题为空');
-    const hits = dbm.listMemos({ search: q, limit: 12 });
-    const fallback = hits.length ? hits : dbm.listMemos({ limit: 10 });
-    return { question: q, context: memoLines(fallback, true) || '（本地还没有笔记）' };
-  }
-  throw new Error('未知的 AI 技能: ' + kind);
-}
+const { buildVars, scopeSummary } = require('./lib/ai-context');
 
 async function handleAi(req, res, kind) {
   const body = await readBody(req);
-  let vars;
-  try { vars = buildVars(kind, body); }
-  catch (e) { return json(res, 400, { error: e.message }); }
+  let vars, promptKind = kind, messages;
+  try {
+    if (kind === 'insight' && !body.memoId) {
+      const id = body.perspective || 'default';
+      if (!llm.listInsights().some(p => p.id === id)) throw new Error('请选择有效的洞察任务');
+      promptKind = 'insights/' + id;
+    }
+    vars = buildVars(kind, body);
+    messages = llm.buildMessages(promptKind, vars);
+  } catch (e) { return json(res, 400, { error: e.message }); }
 
-  const promptKind = kind === 'insight' && body.perspective
-    ? 'insights/' + String(body.perspective).replace(/[^a-z0-9-]/gi, '')
-    : kind;
-  const messages = llm.buildMessages(promptKind, vars);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
   });
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
   let acc = '';
   try {
-    for await (const delta of llm.chat({ messages })) {
+    for await (const delta of llm.chat({ messages, signal: controller.signal })) {
       acc += delta;
       res.write(`data: ${JSON.stringify({ delta })}\n\n`);
     }
-    const savedKind = kind === 'insight' && body.perspective ? `insights/${String(body.perspective).replace(/[^a-z0-9-]/gi, '')}` : kind;
-    const note = dbm.saveAiNote({ kind: savedKind, memoIds: body.memoId ? [Number(body.memoId)] : [], prompt: messages[1].content, content: acc });
-    res.write(`data: ${JSON.stringify({ done: true, id: note.id })}\n\n`);
+    if (controller.signal.aborted) return;
+    if (!acc.trim()) throw new Error('模型没有返回内容，请重试');
+    const memoIds = vars.memoIds || (body.memoId ? [Number(body.memoId)] : []);
+    const note = dbm.saveAiNote({ kind: promptKind, memoIds, prompt: messages[1].content, content: acc });
+    res.write('data: ' + JSON.stringify({ done: true, id: note.id, memoIds }) + '\n\n');
   } catch (e) {
     res.write(`data: ${JSON.stringify({ error: e.message })}\n\n`);
   }
@@ -462,6 +337,12 @@ async function route(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/api/')) {
+    if (TEST_MODE) {
+      if (p === '/api/update/check') return json(res, 200, { hasUpdate: false, current: currentVersion() });
+      if (p === '/api/update/apply' || p === '/api/shortcut' || (p === '/api/data-dir' && req.method !== 'GET')) {
+        return json(res, 403, { error: '测试版固定使用独立目录，不支持切换目录、安装更新或创建正式版快捷方式。' });
+      }
+    }
     // ---- 配置 ----
     if (p === '/api/bootstrap' && req.method === 'GET') {
       return json(res, 200, {
@@ -473,7 +354,7 @@ async function route(req, res) {
         llm: llm.publicConfig(),
         storage: { path: DB_FILE, dir: DATA_DIR, fts: dbm.fts },
         reminders: dbm.reminderCount(),
-        app: { version: currentVersion() },
+        app: { version: currentVersion(), testMode: TEST_MODE },
       });
     }
     if (p === '/api/update/check' && req.method === 'GET') {
@@ -545,27 +426,28 @@ async function route(req, res) {
       const body = await readBody(req);
       const target = String(body.dir || '').trim();
       if (!target) return json(res, 400, { error: '路径不能为空' });
-      let resolved;
-      try {
-        resolved = dataDir.setPointer(target);
-      } catch (e) {
-        return json(res, 400, { error: '无法写入该目录：' + String(e.message || e) });
-      }
+      let resolved = path.resolve(target);
       let copied = 0;
-      if (body.copy && resolved !== DATA_DIR) {
-        try {
-          fs.mkdirSync(resolved, { recursive: true });
-          for (const f of ['notidea.db', 'notidea.db-wal', 'notidea.db-shm']) {
-            const src = path.join(DATA_DIR, f);
-            if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(resolved, f)); copied++; }
+      try {
+        fs.mkdirSync(resolved, { recursive: true });
+        resolved = fs.realpathSync(resolved);
+        const current = fs.realpathSync(DATA_DIR);
+        const relative = path.relative(current, resolved);
+        if (body.copy && relative) {
+          if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+            throw new Error('请选择当前数据目录以外的文件夹');
           }
-          const srcFiles = path.join(DATA_DIR, 'files');
-          if (fs.existsSync(srcFiles)) {
-            fs.cpSync(srcFiles, path.join(resolved, 'files'), { recursive: true });
+          if (['notidea.db', 'notidea.db-wal', 'notidea.db-shm', 'flomo.db', 'files'].some(f => fs.existsSync(path.join(resolved, f)))) {
+            throw new Error('目标目录已有数据，请选择空文件夹以免覆盖');
           }
-        } catch (e) {
-          return json(res, 500, { error: '复制数据失败：' + String(e.message || e) });
+          // 使用一致的 SQLite 快照，所有文件复制成功后再切换启动目录。
+          dbm.db.prepare('VACUUM INTO ?').run(path.join(resolved, 'notidea.db'));
+          fs.cpSync(FILES_DIR, path.join(resolved, 'files'), { recursive: true, force: false, errorOnExist: true });
+          copied = 1;
         }
+        dataDir.setPointer(resolved);
+      } catch (e) {
+        return json(res, 400, { error: '无法切换数据目录：' + String(e.message || e) });
       }
       return json(res, 200, { ok: true, dir: resolved, copied, restart: true });
     }
@@ -590,18 +472,26 @@ async function route(req, res) {
         onThisDay: url.searchParams.get('onThisDay') === '1',
         limit, offset,
       });
-      const enriched = memos.map((m) => ({ ...m, backlinks: dbm.backlinksOf(m.id).length, comment_hit: dbm.commentHit(m.id, searchTerm) }));
+      const counts = dbm.backlinkCounts();
+      const enriched = memos.map((m) => ({ ...m, backlinks: counts.get(m.id) || 0, comment_hit: dbm.commentHit(m.id, searchTerm) }));
       return json(res, 200, { memos: enriched, hasMore: memos.length === limit });
     }
     if (p === '/api/memos' && req.method === 'POST') {
-      const body = await readBody(req);
+      const body = await readBody(req, 64 * 1024 * 1024);
       const content = String(body.content || '').trim();
       if (!content) return json(res, 400, { error: '内容为空' });
-      const memo = dbm.createMemo(content, { createdAt: body.createdAt ? Number(body.createdAt) : undefined });
-      if (Array.isArray(body.files) && body.files.length) {
-        const saved = [];
-        for (const f of body.files) saved.push(saveUpload(f));
+      const saved = [];
+      let memo;
+      dbm.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const f of body.files || []) saved.push(saveUpload(f));
+        memo = dbm.createMemo(content, { createdAt: body.createdAt ? Number(body.createdAt) : undefined });
         dbm.attachFiles(memo.id, saved);
+        dbm.db.exec('COMMIT');
+      } catch (e) {
+        dbm.db.exec('ROLLBACK');
+        for (const f of saved) fs.rmSync(path.join(FILES_DIR, f.storeName), { force: true });
+        return json(res, 400, { error: e.message });
       }
       // 写笔记时直接设提醒：挂一条带 remind_at 的批注，复用提醒列表
       if (body.remindAt && Number(body.remindAt) > 0) {
@@ -723,7 +613,7 @@ async function route(req, res) {
     if (p === '/api/reminders' && req.method === 'GET') {
       const includeDone = url.searchParams.get('done') === '1';
       return json(res, 200, {
-        reminders: dbm.reminders({ includeDone }),
+        reminders: dbm.reminders({ includeDone, limit: -1 }),
         count: dbm.reminderCount(),
         now: Date.now(),
       });
@@ -742,7 +632,7 @@ async function route(req, res) {
       } catch (e) { return json(res, 500, { error: '打不开日历：' + e.message, file }); }
     }
     if (p === '/api/reminders.ics' && req.method === 'GET') {
-      const list = dbm.reminders({ includeDone: false });
+      const list = dbm.reminders({ includeDone: false, limit: -1 });
       res.writeHead(200, {
         'Content-Type': 'text/calendar; charset=utf-8',
         'Content-Disposition': 'attachment; filename="notidea-reminders.ics"',
@@ -769,7 +659,9 @@ async function route(req, res) {
     }
     if (p === '/api/import' && req.method === 'POST') {
       const body = await readBody(req, 64 * 1024 * 1024);
-      return json(res, 200, { ...dbm.importAll(body), stats: dbm.stats(), tags: dbm.listTags() });
+      try {
+        return json(res, 200, { ...dbm.importAll(body), stats: dbm.stats(), tags: dbm.listTags() });
+      } catch (e) { return json(res, 400, { error: e.message }); }
     }
     if (p === '/api/ai-notes' && req.method === 'GET') return json(res, 200, { notes: dbm.listAiNotes(30) });
 
@@ -782,8 +674,17 @@ async function route(req, res) {
       return json(res, 200, { perspectives: llm.listInsights(), summary: scopeSummary({ scope }) });
     }
     if (p === '/api/insights/history' && req.method === 'GET') {
-      const all = dbm.listAiNotes(200).filter((n) => String(n.kind).startsWith('insights/') || n.kind === 'insight');
-      return json(res, 200, { notes: all.slice(0, Math.min(Number(url.searchParams.get('limit') || 20), 100)) });
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+      const names = new Map(llm.listInsights().map(task => [task.id, task.name]));
+      const notes = dbm.listAiNotes(limit, true).map(({ kind, memo_ids, content, created_at }) => {
+        const id = kind.slice(9);
+        // 旧版多条洞察没有记录来源编号，保留当时使用的名称。
+        let name = names.get(id) || llm.retiredInsights[id] || id;
+        if (kind === 'insight') name = '单条洞察';
+        if (id === 'default' && !memo_ids.length) name = '默认洞察';
+        return { kind, name, memo_ids, content, created_at };
+      });
+      return json(res, 200, { notes });
     }
 
     // ---- AI ----
@@ -1101,7 +1002,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n  notidea 已启动  →  http://${HOST}:${PORT}\n  数据目录: ${DATA_DIR}\n`);
+  console.log(`\n  notidea 已启动  →  http://${HOST}:${server.address().port}\n  数据目录: ${DATA_DIR}\n`);
 });
 
 // 自检：程序文件被删 / 被移走时主动退出，避免“页面能开、接口全挂”的僵尸服务占着端口

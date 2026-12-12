@@ -15,7 +15,8 @@ const APP_DIR = path.join(__dirname, '..');
 const PORT = Number(process.env.PORT || 7777);
 const APP_URL = 'http://127.0.0.1:' + PORT;
 const IS_MAC = process.platform === 'darwin';
-const STATE_DIR = IS_MAC ? path.join(app.getPath('appData'), 'Notidea', 'desktop-state') : path.join(APP_DIR, 'data');
+const TEST_DIR = process.env.NOTIDEA_TEST_DIR;
+const STATE_DIR = IS_MAC ? path.join(app.getPath('appData'), 'Notidea', 'desktop-state') : path.join(TEST_DIR || APP_DIR, 'data');
 const STATE_FILE = path.join(STATE_DIR, 'shell-window.json');
 const BG = '#f3f3f7';
 
@@ -28,7 +29,7 @@ let control = null;
 let exitPending = false;
 let serverStarting = false;
 
-async function requestQuit() {
+async function requestQuit(relaunch = false) {
   if (quitting || exitPending) return;
   exitPending = true;
   try {
@@ -48,6 +49,7 @@ async function requestQuit() {
       control = null;
     }
     quitting = true;
+    if (relaunch === true) app.relaunch();
     app.quit();
   } catch (e) {
     dialog.showMessageBox({ type: 'info', title: '拾念', message: '暂时无法退出', detail: String(e.message || e) });
@@ -77,6 +79,7 @@ function ping() {
 }
 
 function nodeExe() {
+  if (TEST_DIR) return path.join(TEST_DIR, 'bin', 'node.exe');
   const candidates = [
     ...(IS_MAC ? [path.join(APP_DIR, 'runtime', 'node')] : []),
     path.join(APP_DIR, 'node.exe'),
@@ -175,7 +178,7 @@ async function createWindow() {
     show: false,
     icon: path.join(APP_DIR, 'assets', 'icon.png'),
     backgroundColor: BG,
-    title: '拾念',
+    title: TEST_DIR ? '拾念测试版' : '拾念',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -198,6 +201,11 @@ async function createWindow() {
   win.on('move', saveBounds);
   win.on('close', (e) => {
     saveBounds();
+    if (TEST_DIR && !quitting) {
+      e.preventDefault();
+      requestQuit();
+      return;
+    }
     // 没有托盘就别藏窗口，否则用户再也找不回来
     if (quitting || !tray) return;
     e.preventDefault();
@@ -243,7 +251,7 @@ ipcMain.on('shell', (_event, action) => {
   if (action === 'minimize') win.minimize();
   else if (action === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
   else if (action === 'close') win.close();
-  else if (action === 'relaunch') { app.relaunch(); app.exit(0); }
+  else if (action === 'relaunch') requestQuit(true);
 });
 
 function logTray(line) {
@@ -285,7 +293,7 @@ function createTray() {
   tray.on('double-click', showWindow);
 }
 
-if (!IS_MAC) app.setAppUserModelId('com.notidea.app');
+if (!IS_MAC) app.setAppUserModelId(TEST_DIR ? 'com.notidea.workspace.test' : 'com.notidea.app');
 
 app.on('activate', showWindow);
 app.whenReady().then(() => {
@@ -293,7 +301,7 @@ app.whenReady().then(() => {
     { label: 'Notidea', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { label: '退出 Notidea', accelerator: 'Command+Q', click: requestQuit }] },
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
   ]));
-  createTray();
+  if (!TEST_DIR) createTray();
   return createWindow();
 });
 

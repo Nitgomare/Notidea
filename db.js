@@ -118,7 +118,8 @@ function extractTags(content) {
   const out = new Set();
   let m;
   TAG_RE.lastIndex = 0;
-  while ((m = TAG_RE.exec(content))) out.add(m[1].trim());
+  const plain = content.replace(/\[\[[^\]\n]+\]\]|https?:\/\/[^\s<>"]+|`[^`]+`/g, ' ');
+  while ((m = TAG_RE.exec(plain))) out.add(m[1].trim());
   return [...out].filter(Boolean);
 }
 
@@ -161,8 +162,8 @@ function commentsOf(memoId) {
 }
 function commentHit(memoId, search) {
   if (!search) return '';
-  const row = db.prepare('SELECT content FROM memo_comments WHERE memo_id = ? AND content LIKE ? ORDER BY id ASC LIMIT 1')
-    .get(memoId, '%' + String(search) + '%');
+  const row = db.prepare('SELECT content FROM memo_comments WHERE memo_id = ? AND instr(lower(content), lower(?)) > 0 ORDER BY id ASC LIMIT 1')
+    .get(memoId, String(search));
   return row ? row.content : '';
 }
 function commentCount(memoId) {
@@ -250,16 +251,30 @@ function resolveLinkTarget(target) {
   }
   const bySlug = db.prepare('SELECT id, slug, content FROM memos WHERE slug = ?').get(target);
   if (bySlug) return bySlug;
-  return db.prepare(`SELECT id, slug, content FROM memos WHERE content LIKE ? ORDER BY created_at ASC LIMIT 1`).get(target + '%') || null;
+  return db.prepare(`SELECT id, slug, content FROM memos WHERE instr(content, ?) = 1 ORDER BY created_at ASC LIMIT 1`).get(target) || null;
 }
 
 /** 谁引用了这条笔记 */
 function backlinksOf(memoId) {
   const me = db.prepare('SELECT id, slug FROM memos WHERE id = ?').get(memoId);
   if (!me) return [];
-  const needles = ['[[' + me.slug + ']]', '[[#' + me.id + ']]'];
-  const rows = db.prepare(`${selectBase} WHERE id != ?`).all(memoId);
-  return hydrate(rows.filter((m) => needles.some((n) => m.content.includes(n))));
+  const rows = db.prepare(`${selectBase} WHERE id != ? AND instr(content,'[[') > 0`).all(memoId);
+  return hydrate(rows.filter(m => parseLinkTargets(m.content).some(t => resolveLinkTarget(t)?.id === memoId)));
+}
+
+// 列表只统计反链数量，避免每条笔记都重新载入整个数据库。
+function backlinkCounts() {
+  const counts = new Map(), targets = new Map();
+  for (const row of db.prepare("SELECT id,content FROM memos WHERE instr(content,'[[')>0").iterate()) {
+    const ids = new Set();
+    for (const t of parseLinkTargets(row.content)) {
+      if (!targets.has(t)) targets.set(t, resolveLinkTarget(t)?.id);
+      const id = targets.get(t);
+      if (id && id !== row.id) ids.add(id);
+    }
+    for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return counts;
 }
 
 /** 这条笔记引用了谁 */
@@ -364,12 +379,12 @@ function listMemos({ tag = '', excludeTag = '', search = '', pin, since, until, 
     args.push(Number(until));
   }
   if (tag) {
-    where.push(`id IN (SELECT mt.memo_id FROM memo_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name = ?)`);
-    args.push(tag);
+    where.push(`id IN (SELECT mt.memo_id FROM memo_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name = ? OR instr(t.name, ? || '/') = 1)`);
+    args.push(tag, tag);
   }
   if (excludeTag) {
-    where.push(`id NOT IN (SELECT mt.memo_id FROM memo_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name = ? OR t.name LIKE ?)`);
-    args.push(excludeTag, excludeTag + '/%');
+    where.push(`id NOT IN (SELECT mt.memo_id FROM memo_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name = ? OR instr(t.name, ? || '/') = 1)`);
+    args.push(excludeTag, excludeTag);
   }
   // has 支持逗号分隔的多个条件，彼此为“且”
   for (const h of String(has || '').split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -382,7 +397,7 @@ function listMemos({ tag = '', excludeTag = '', search = '', pin, since, until, 
     } else if (h === 'files') {
       where.push('id IN (SELECT memo_id FROM files WHERE memo_id IS NOT NULL)');
     } else if (h === 'links') {
-      where.push(`(content LIKE '%http://%' OR content LIKE '%https://%' OR content LIKE '%[[]%')`);
+      where.push(`(content LIKE '%http://%' OR content LIKE '%https://%' OR instr(content, '[[') > 0)`);
     }
   }
   if (source === 'ai') {
@@ -399,19 +414,13 @@ function listMemos({ tag = '', excludeTag = '', search = '', pin, since, until, 
     args.push(md, String(now.getFullYear()));
   }
   if (search) {
-    // 正文和批注一起搜：正文走 FTS，批注走 LIKE
-    const like = '%' + search + '%';
-    if (fts) {
-      where.push(`(id IN (SELECT rowid FROM memos_fts WHERE memos_fts MATCH ?) OR id IN (SELECT memo_id FROM memo_comments WHERE content LIKE ?))`);
-      args.push(search.replace(/["*]/g, ' ').trim() + '*');
-      args.push(like);
-    } else {
-      where.push(`(content LIKE ? OR id IN (SELECT memo_id FROM memo_comments WHERE content LIKE ?))`);
-      args.push(like);
-      args.push(like);
-    }
+    // 中文片段和标点按原文匹配，正文与批注使用相同规则。
+    const hit = 'instr(lower(content), lower(?)) > 0';
+    where.push('(' + hit + ' OR id IN (SELECT memo_id FROM memo_comments WHERE ' + hit + '))');
+    args.push(search, search);
   }
   const orderSql = random ? 'ORDER BY RANDOM()'
+    : order === 'recent' ? 'ORDER BY created_at DESC, id DESC'
     : order === 'created_asc' ? 'ORDER BY pinned DESC, created_at ASC'
     : order === 'updated_desc' ? 'ORDER BY pinned DESC, updated_at DESC'
     : 'ORDER BY pinned DESC, created_at DESC';
@@ -421,6 +430,18 @@ function listMemos({ tag = '', excludeTag = '', search = '', pin, since, until, 
   }
   const sql = `${selectBase} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ${orderSql} LIMIT ? OFFSET ?`;
   return hydrate(db.prepare(sql).all(...args, limit, offset));
+}
+
+// 对话使用字面匹配，避免把自然语言问题或标点当作 FTS 查询语法。
+function searchForChat(question) {
+  const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+  const words = [...new Set([...segmenter.segment(question)]
+    .filter(x => x.isWordLike && x.segment.length > 1)
+    .map(x => x.segment.toLowerCase()))].slice(0, 12);
+  const terms = [...new Set([question.toLowerCase(), ...words])];
+  const score = terms.map(() => '(instr(lower(content), ?) > 0)').join(' + ');
+  return db.prepare(`SELECT id, content, created_at, ${score} AS score FROM memos
+    WHERE score > 0 ORDER BY score DESC, created_at DESC LIMIT 12`).all(...terms);
 }
 
 function countMemos() {
@@ -507,7 +528,8 @@ function renameTag(fromRaw, toRaw) {
   if (from === to) return { changed: 0, merged: false };
   if (to.startsWith(from + '/')) throw new Error('不能移动到自己里面');
 
-  const affected = db.prepare('SELECT name FROM tags WHERE name = ? OR name LIKE ?').all(from, from + '/%').map((r) => r.name);
+  const oldTags = db.prepare("SELECT * FROM tags WHERE name = ? OR instr(name, ? || '/') = 1").all(from, from);
+  const affected = oldTags.map(r => r.name);
   if (!affected.length && !db.prepare('SELECT 1 FROM tags WHERE name = ?').get(from)) throw new Error('标签不存在：' + from);
   affected.sort((a, b) => b.length - a.length); // 先替换更长的子标签名
 
@@ -522,12 +544,18 @@ function renameTag(fromRaw, toRaw) {
   const tx = db.prepare('BEGIN');
   try {
     tx.run();
+    for (const t of oldTags) {
+      const nextName = to + t.name.slice(from.length);
+      if (!db.prepare('SELECT 1 FROM tags WHERE name=?').get(nextName)) {
+        db.prepare('UPDATE tags SET name=? WHERE id=?').run(nextName, t.id);
+      }
+    }
     for (const id of memoIds) {
       const memo = db.prepare('SELECT id, content FROM memos WHERE id = ?').get(id);
       let content = memo.content;
       for (const oldName of affected) {
         const nextName = to + oldName.slice(from.length);
-        content = content.replace(tagPattern(oldName), '#' + nextName);
+        content = content.replace(tagPattern(oldName), () => '#' + nextName);
       }
       if (content !== memo.content) {
         db.prepare('UPDATE memos SET content = ?, updated_at = ? WHERE id = ?').run(content, now(), id);
@@ -535,7 +563,7 @@ function renameTag(fromRaw, toRaw) {
       }
       syncTags(id, content);
     }
-    db.prepare('DELETE FROM tags WHERE name = ? OR name LIKE ?').run(from, from + '/%');
+    db.prepare("DELETE FROM tags WHERE name = ? OR instr(name, ? || '/') = 1").run(from, from);
     // 补上新的祖先节点，保证「移动到…」之后父标签仍然存在
     const parts = to.split('/');
     for (let i = 1; i < parts.length; i++) db.prepare('INSERT OR IGNORE INTO tags(name) VALUES (?)').run(parts.slice(0, i).join('/'));
@@ -552,7 +580,7 @@ function renameTag(fromRaw, toRaw) {
 function deleteTag(nameRaw) {
   const name = String(nameRaw || '').replace(/^#/, '').trim();
   if (!name) throw new Error('标签名不能为空');
-  const affected = db.prepare('SELECT name FROM tags WHERE name = ? OR name LIKE ?').all(name, name + '/%').map((r) => r.name);
+  const affected = db.prepare("SELECT name FROM tags WHERE name = ? OR instr(name, ? || '/') = 1").all(name, name).map((r) => r.name);
   if (!affected.length) throw new Error('标签不存在：' + name);
   affected.sort((a, b) => b.length - a.length);
 
@@ -571,7 +599,7 @@ function deleteTag(nameRaw) {
     syncTags(id, content);
     changed++;
   }
-  db.prepare('DELETE FROM tags WHERE name = ? OR name LIKE ?').run(name, name + '/%');
+  db.prepare("DELETE FROM tags WHERE name = ? OR instr(name, ? || '/') = 1").run(name, name);
   return { changed };
 }
 
@@ -591,6 +619,20 @@ function tagTree() {
     return node;
   };
   for (const t of flat) ensure(t.name);
+  const members = new Map();
+  for (const row of db.prepare('SELECT t.name,mt.memo_id FROM tags t JOIN memo_tags mt ON mt.tag_id=t.id').iterate()) {
+    let name = row.name;
+    while (name) {
+      if (nodes.get(name)?.children.length) {
+        if (!members.has(name)) members.set(name, new Set());
+        members.get(name).add(row.memo_id);
+      }
+      const cut = name.lastIndexOf('/');
+      if (cut < 0) break;
+      name = name.slice(0, cut);
+    }
+  }
+  for (const [name, ids] of members) nodes.get(name).count = ids.size;
   return roots.sort(sortNode);
 }
 
@@ -620,31 +662,92 @@ function saveAiNote({ kind, memoIds = [], prompt = '', content }) {
   return { id: Number(info.lastInsertRowid), kind, memo_ids: memoIds, prompt, content, created_at: now() };
 }
 
-function listAiNotes(limit = 20) {
-  return db.prepare('SELECT * FROM ai_notes ORDER BY created_at DESC LIMIT ?').all(limit)
+function listAiNotes(limit = 20, insightsOnly = false) {
+  const where = insightsOnly ? "WHERE kind = 'insight' OR kind LIKE 'insights/%'" : '';
+  return db.prepare('SELECT * FROM ai_notes ' + where + ' ORDER BY created_at DESC LIMIT ?').all(limit)
     .map((r) => ({ ...r, memo_ids: JSON.parse(r.memo_ids || '[]') }));
 }
 
 function exportAll() {
   return {
-    version: 1,
+    version: 2,
     exported_at: now(),
-    memos: hydrate(db.prepare(`${selectBase} ORDER BY created_at ASC`).all()),
+    memos: db.prepare(`${selectBase} ORDER BY created_at ASC, id`).all().map(m => ({
+      ...m, tags: tagsOf(m.id), files: filesOf(m.id), comments: commentsOf(m.id),
+    })),
+    tags: db.prepare('SELECT name, pinned, icon, sort_order FROM tags').all(),
     ai_notes: db.prepare('SELECT * FROM ai_notes ORDER BY created_at ASC').all(),
   };
 }
 
 function importAll(payload) {
-  let added = 0;
-  const items = Array.isArray(payload) ? payload : payload.memos || [];
-  for (const m of items) {
-    if (!m || typeof m.content !== 'string') continue;
-    const dup = db.prepare('SELECT id FROM memos WHERE content = ? AND created_at = ?').get(m.content, m.created_at || now());
-    if (dup) continue;
-    createMemo(m.content, { createdAt: m.created_at, source: m.source || 'import', pinned: m.pinned ? 1 : 0 });
-    added += 1;
+  const items = Array.isArray(payload) ? payload : payload?.memos;
+  if (!Array.isArray(items)) throw new Error('缺少笔记列表');
+  let added = 0, commentsAdded = 0, filesMissing = 0;
+  const ids = new Map();
+  const find = db.prepare('SELECT id FROM memos WHERE content = ? AND created_at = ?');
+  const insertComment = db.prepare('INSERT INTO memo_comments(memo_id, content, created_at, remind_at, done) VALUES (?, ?, ?, ?, ?)');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existingTags = new Set(listTags().map(t => t.name));
+    for (const m of items) {
+      if (!m || typeof m.content !== 'string') throw new Error('笔记格式错误');
+      const created = m.created_at || now();
+      const validSlug = /^[a-zA-Z0-9_-]{1,100}$/.test(m.slug || '');
+      const existing = validSlug && db.prepare('SELECT id FROM memos WHERE slug = ?').get(m.slug);
+      let row = existing || find.get(m.content, created);
+      if (!row) {
+        row = createMemo(m.content, { createdAt: created, source: m.source || 'import', pinned: m.pinned });
+        db.prepare('UPDATE memos SET slug = ?, updated_at = ? WHERE id = ?')
+          .run(validSlug ? m.slug : row.slug, m.updated_at || created, row.id);
+        added++;
+      }
+      if (m.id != null) ids.set(m.id, row.id);
+      // JSON 只记录附件索引，原文件需随数据目录一起迁移。
+      for (const f of m.files || []) {
+        const name = f.store_name;
+        if (!/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(name || '') ||
+            !fs.existsSync(path.join(DATA_DIR, 'files', name))) {
+          filesMissing++;
+          continue;
+        }
+        if (!db.prepare('SELECT 1 FROM files WHERE memo_id=? AND store_name=?').get(row.id, name)) {
+          addFile(row.id, { ...f, storeName: name });
+        }
+      }
+      // 旧版导出只有批注数量。按出现次数匹配，保留同一毫秒内相同的两条批注。
+      if (!Array.isArray(m.comments)) continue;
+      const counts = new Map();
+      const key = c => JSON.stringify([c.content, c.created_at || created]);
+      for (const c of commentsOf(row.id)) counts.set(key(c), (counts.get(key(c)) || 0) + 1);
+      for (const c of m.comments) {
+        if (typeof c?.content !== 'string') throw new Error('批注格式错误');
+        const k = key(c);
+        if (counts.get(k)) { counts.set(k, counts.get(k) - 1); continue; }
+        insertComment.run(row.id, c.content, c.created_at || created, c.remind_at ?? null, c.done ? 1 : 0);
+        commentsAdded++;
+      }
+    }
+    for (const t of payload.tags || []) {
+      if (!t.name || existingTags.has(t.name)) continue;
+      ensureTag(t.name);
+      db.prepare('UPDATE tags SET pinned=?,icon=?,sort_order=? WHERE name=?')
+        .run(t.pinned ? 1 : 0, t.icon || '', t.sort_order || 0, t.name);
+    }
+    for (const n of payload.ai_notes || []) {
+      const refs = Array.isArray(n.memo_ids) ? n.memo_ids : JSON.parse(n.memo_ids || '[]');
+      const mapped = JSON.stringify(refs.map(id => ids.get(id) ?? null));
+      if (!db.prepare('SELECT 1 FROM ai_notes WHERE kind=? AND created_at=? AND content=?').get(n.kind, n.created_at, n.content)) {
+        db.prepare('INSERT INTO ai_notes(kind,memo_ids,prompt,content,created_at) VALUES (?,?,?,?,?)')
+          .run(n.kind, mapped, n.prompt || '', n.content, n.created_at);
+      }
+    }
+    db.exec('COMMIT');
+    return { added, commentsAdded, filesMissing };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
-  return { added };
 }
 
 function stats() {
@@ -671,9 +774,9 @@ function importMemo({ originSlug, content, createdAt, pinned = 0, source = 'impo
 module.exports = {
   ensureTag, setTagMeta, renameTag, deleteTag, tagTree, listTags,
   db, fts, listMemos, countMemos, getMemo, createMemo, updateMemo, deleteMemo,
-  listTags, memosBetween, randomMemos, memosByIds, saveAiNote, listAiNotes,
+  listTags, searchForChat, memosBetween, randomMemos, memosByIds, saveAiNote, listAiNotes,
   exportAll, importAll, stats, extractTags, syncTags, importMemo,
-  filesOf, addFile, attachFiles, parseLinkTargets, resolveLinkTarget, backlinksOf, forwardLinksOf, heatmap,
+  filesOf, addFile, attachFiles, parseLinkTargets, resolveLinkTarget, backlinkCounts, backlinksOf, forwardLinksOf, heatmap,
   relatedMemos, tokensOf,
   commentsOf, commentCount, commentHit, commentById, addComment, deleteComment,
   reminders, reminderCount, clearReminder, setReminder,

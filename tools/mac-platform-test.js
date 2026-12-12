@@ -36,7 +36,7 @@ function loadServer(platform) {
   const modules = {
     http: {}, child_process: { spawn: fail('spawn') }, path: path.posix, url: { URL },
     fs: { existsSync: () => true, mkdirSync: fail('mkdir'), writeFileSync: fail('write'), rmSync: fail('remove') },
-    './db': {}, './version': { version: '3.2.2' }, './lib/platform': {}, './llm': {},
+    './db': {}, './lib/ai-context': {}, './version': { version: '3.2.2' }, './lib/platform': {}, './llm': {},
     './lib/data-dir': { DATA_DIR: '/Users/test/Library/Application Support/Notidea', DB_FILE: '/mock/notidea.db', FILES_DIR: '/mock/files' },
     './lib/shell-lifecycle': { createService: () => ({ beginUpdate: fail('beginUpdate') }) },
   };

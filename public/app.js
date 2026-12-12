@@ -34,7 +34,6 @@ const state = {
   tagSearch: '',
   collapsed: {},
   pendingFiles: [],
-  aiSkill: 'ask',
   aiText: '',
   heatMonth: null,
   // 默认折叠；只有用户明确展开过（存了 '1'）才展开
@@ -83,30 +82,40 @@ function dayLabel(ms) {
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** 先转义，再处理 #标签 / [[链接]] / 粗体 / 行内代码 / URL；不把用户内容当 HTML 执行 */
-function renderContent(text, highlight = '') {  let html = escapeHtml(text);
-
-  // [[链接]]：手工扫描，避免正则转义问题
-  let out = '';
-  let i = 0;
-  while (i < html.length) {
-    const s = html.indexOf('[[', i);
-    if (s === -1) { out += html.slice(i); break; }
-    const e = html.indexOf(']]', s + 2);
-    if (e === -1) { out += html.slice(i); break; }
-    out += html.slice(i, s);
-    const target = html.slice(s + 2, e).trim();
-    out += '<span class="wikilink" data-target="' + target.replace(/"/g, '&quot;') + '">' + target + '</span>';
-    i = e + 2;
+function renderContent(text, highlight = '') {
+  // 按原文一次匹配，避免标签或高亮规则再次改写链接属性。
+  const tokens = /\[\[([^\]\n]+)\]\]|(https?:\/\/[^\s<>"]+)|`([^`]+)`|\*\*([^*]+)\*\*|#([^<>\s#，。！？、；：,.!?;:()（）\[\]【】"'“”‘’]+)/g;
+  let html = '', offset = 0;
+  for (const m of String(text).matchAll(tokens)) {
+    html += escapeHtml(text.slice(offset, m.index));
+    const [, link, url, code, bold, tag] = m;
+    if (link) {
+      const target = escapeHtml(link.trim());
+      html += '<span class="wikilink" data-target="' + target + '">' + target + '</span>';
+    } else if (url) html += '<a href="' + escapeHtml(url) + '" target="_blank" rel="noreferrer">' + escapeHtml(url) + '</a>';
+    else if (code) html += '<code>' + escapeHtml(code) + '</code>';
+    else if (bold) html += '<strong>' + escapeHtml(bold) + '</strong>';
+    else html += '<span class="tag" data-tag="' + escapeHtml(tag) + '">#' + escapeHtml(tag) + '</span>';
+    offset = m.index + m[0].length;
   }
-  html = out;
-
-  html = html.replace(/#([^<>\s#，。！？、；：,.!?;:()（）\[\]【】]+)/g, '<span class="tag" data-tag="$1">#$1</span>');
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/(https?:\/\/[^\s<>"]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>');
+  html += escapeHtml(text.slice(offset));
   if (highlight) {
-    const safe = escapeHtml(highlight).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    html = html.replace(new RegExp('(' + safe + ')', 'gi'), '<mark>$1</mark>');
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const match = new RegExp('(' + highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    for (const node of nodes) {
+      const parts = node.data.split(match);
+      if (parts.length > 1) node.replaceWith(...parts.map((part, i) => {
+        if (!(i % 2)) return part;
+        const mark = document.createElement('mark');
+        mark.textContent = part;
+        return mark;
+      }));
+    }
+    html = template.innerHTML;
   }
   return html;
 }
@@ -364,10 +373,18 @@ function buildTreeView() {
   return walk(state.tagTree, 0);
 }
 
+// 同一标签在正文和侧栏共用颜色，子标签沿用父标签的颜色。
+function tagTone(name) {
+  let hash = 0;
+  for (const ch of name.split('/')[0]) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return ['iris', 'jade', 'rose', 'blue', 'amber', 'plum'][hash % 6];
+}
+
 function tagRow(node, depth) {
   const el = document.createElement('div');
   el.className = 'tag-row';
   el.dataset.name = node.name;
+  el.dataset.tone = tagTone(node.name);
   const hasKids = (node.children || []).length > 0;
   const isClosed = state.collapsed[node.name];
   el.innerHTML =
@@ -550,7 +567,6 @@ function memoNode(m) {
     '<span class="memo-check" aria-hidden="true"></span>' +
     '<div class="memo-foot memo-head">' +
       '<span class="memo-time" title="' + cd.toLocaleString() + '">' + fullTime + '</span>' +
-      '<span class="memo-tags muted small">' + (m.tags || []).map((t) => '#' + escapeHtml(t)).join(' ') + '</span>' +
       (commentCount ? '<button class="memo-comment-count" data-act="comment-toggle" title="批注">✎ ' + commentCount + '</button>' : '') +
       (backCount ? '<span class="memo-back" title="有几条笔记引用了它">↩ ' + backCount + '</span>' : '') +
       '<span class="memo-words muted small">' + words + ' 字' + (isEdited ? ' · 编辑于 ' + fmtTime(m.updated_at) : '') + '</span>' +
@@ -565,11 +581,18 @@ function memoNode(m) {
     '<div class="comment-box" hidden>' +
       '<div class="comment-list"></div>' +
       '<div class="comment-input">' +
-        '<input type="text" placeholder="写一句批注…（回车发送；@明天 / @2026-11-20 可设提醒）" maxlength="2000">' +
+        '<input type="text" placeholder="写一句批注…（回车发送；@明天 / @下周一 可设提醒）" maxlength="2000">' +
         '<button class="mini-btn" data-act="comment-send">发送</button>' +
       '</div>' +
     '</div>' +
     '<div class="related-box" hidden></div>';
+  const commentInput = el.querySelector('.comment-input input');
+  commentInput.value = commentDrafts.get(m.id) || '';
+  commentInput.oninput = () => {
+    if (commentInput.value) commentDrafts.set(m.id, commentInput.value);
+    else commentDrafts.delete(m.id);
+  };
+  el.querySelectorAll('.tag[data-tag]').forEach(tag => { tag.dataset.tone = tagTone(tag.dataset.tag); });
   return el;
 }
 
@@ -578,7 +601,10 @@ function renderList() {
   list.innerHTML = '';
   $('#btn-more').hidden = !state.hasMore;
   if (!state.memos.length) {
-    list.innerHTML = '<div class="empty"><h3>这里还没有文字</h3><p>先写一条，哪怕只有一句话。按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 保存。</p></div>';
+    const started = state.stats.total > 0;
+    list.innerHTML = started
+      ? '<div class="empty"><h3>这里还没有笔记</h3><p>试试其他日期、标签或关键词。</p></div>'
+      : '<div class="empty"><h3>从一句话开始</h3><p>在上方写下此刻的想法，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 保存。</p></div>';
     return;
   }
   let lastDay = '';
@@ -635,7 +661,7 @@ function renderReminders(nowTs) {
   list.innerHTML = '';
   const items = state.reminders || [];
   if (!items.length) {
-    list.innerHTML = '<div class="empty"><h3>没有待办的提醒</h3><p>在批注里写 <code>@明天</code>、<code>@2026-11-20</code> 或 <code>@今晚</code>，就会出现在这里。</p></div>';
+    list.innerHTML = '<div class="empty"><h3>没有待办的提醒</h3><p>在批注里写 <code>@明天</code>、<code>@下周一</code> 或 <code>@今晚</code>，就会出现在这里。</p></div>';
     return;
   }
   for (const r of items) {
@@ -740,16 +766,17 @@ async function loadMemos({ append = false } = {}) {
     if (vw.tag && vw.tagMode === 'exclude') q.set('excludeTag', vw.tag);
     if (vw.since && !q.has('since')) q.set('since', String(vw.since));
     if (vw.until && !q.has('until')) q.set('until', String(vw.until));
+    if (f.type === 'today') {
+      const start = new Date(); start.setHours(0, 0, 0, 0);
+      q.set('since', String(Math.max(Number(q.get('since')), start.getTime())));
+      q.set('until', String(Math.min(Number(q.get('until')) || Infinity, start.setDate(start.getDate() + 1))));
+    }
+    if (f.type === 'pinned') q.set('pinned', '1');
+    if (f.type === 'random') { q.set('random', '1'); q.set('limit', '8'); }
     let memos = (await api('/api/memos?' + q.toString())).memos;
     if (version !== memoLoadVersion) return;
     const received = memos.length;
-    if (f.type === 'today') {
-      const start = new Date(); start.setHours(0, 0, 0, 0);
-      memos = memos.filter((m) => m.created_at >= start.getTime());
-    }
-    if (f.type === 'pinned') memos = memos.filter((m) => m.pinned);
     if (f.type === 'random') {
-      memos = memos.slice().sort(() => Math.random() - 0.5).slice(0, 8);
       state.hasMore = false;
     } else {
       state.hasMore = received === state.limit;
@@ -777,6 +804,7 @@ async function refreshBootstrap() {
   state.tagTree = b.tagTree || [];
   state.heatmap = b.heatmap || {};
   state.llm = b.llm;
+  state.testMode = !!b.app?.testMode;
   renderStats();
   renderHeatmap();
   renderTags();
@@ -813,15 +841,11 @@ $('#memo-list').addEventListener('click', async (ev) => {
   const wl = ev.target.closest('.wikilink');
   if (wl) {
     const target = wl.dataset.target;
-    const { memos } = await api('/api/memos?limit=200');
-    const bySlug = memos.find((m) => m.slug === target);
-    const byId = target.startsWith('#') ? memos.find((m) => String(m.id) === target.slice(1)) : null;
-    const byText = memos.find((m) => m.content.startsWith(target));
-    const hit = bySlug || byId || byText;
+    const card = wl.closest('.memo');
+    const { forward } = await api('/api/memos/' + card.dataset.id + '/links');
+    const hit = forward.find(link => link.target === target);
     if (!hit) { toast('没有找到这条笔记：' + target); return; }
-    state.memos = [hit];
-    renderList();
-    $('#list-title').textContent = '跳转：' + target;
+    location.href = '/?memo=' + hit.id;
     return;
   }
 
@@ -834,8 +858,7 @@ $('#memo-list').addEventListener('click', async (ev) => {
       el.classList.add('flash');
       setTimeout(() => el.classList.remove('flash'), 1400);
     } else {
-      const got = await api('/api/memos/' + target);
-      if (got && got.memo) setFilter({ type: 'day', value: dayKey(got.memo.created_at) });
+      location.href = '/?memo=' + target;
     }
     return;
   }
@@ -883,7 +906,9 @@ async function memoAction(act, card) {
       gone.classList.add('leaving');
       await new Promise((r) => setTimeout(r, 360));
     }
+    commentDrafts.delete(id);
     state.memos = state.memos.filter((m) => m.id !== id);
+    state.offset = Math.max(0, state.offset - 1);
     renderList();
     await refreshBootstrap();
     toast('已删除');
@@ -893,7 +918,8 @@ async function memoAction(act, card) {
   if (act === 'pin') {
     const { memo: next } = await api('/api/memos/' + id, { method: 'PUT', body: { pinned: !memo.pinned } });
     Object.assign(memo, next);
-    renderList();
+    if (document.body.classList.contains('single-mode')) renderList();
+    else await loadMemos();
     toast(next.pinned ? '已置顶' : '已取消置顶');
     return;
   }
@@ -905,11 +931,27 @@ async function memoAction(act, card) {
     ta.value = memo.content;
     bodyEl.replaceWith(ta);
     ta.focus();
+    let finished = false;
     const done = async (save) => {
+      if (finished) return;
+      finished = true;
       if (save && ta.value.trim() && ta.value !== memo.content) {
-        const { memo: next } = await api('/api/memos/' + id, { method: 'PUT', body: { content: ta.value.trim() } });
-        Object.assign(memo, next);
+        ta.readOnly = true;
+        try {
+          const { memo: next } = await api('/api/memos/' + id, { method: 'PUT', body: { content: ta.value.trim() } });
+          Object.assign(memo, next);
+        } catch (e) {
+          finished = false;
+          ta.readOnly = false;
+          toast('保存失败：' + e.message);
+          return;
+        }
         await refreshBootstrap();
+        if (!document.body.classList.contains('single-mode')) {
+          await loadMemos();
+          toast('已保存');
+          return;
+        }
         toast('已保存');
       }
       renderList();
@@ -925,7 +967,6 @@ async function memoAction(act, card) {
 
   if (act === 'insight') {
     openInsight(id);
-    runInsight({ id: 'default', name: '单条洞察', category: '复盘整理', days: 0, range: '这条笔记', single: true, memoId: id });
     return;
   }
 
@@ -957,13 +998,14 @@ async function memoAction(act, card) {
   }
 
   if (act === 'export-md') {
-    const md = (memo.tags || []).map((t) => '#' + t).join(' ') + '\n\n' + memo.content + '\n';
-    downloadFile('memo-' + memo.slug + '.md', md, 'text/markdown');
+    try {
+      downloadFile('memo-' + memo.slug + '.md', await memoMarkdown(memo), 'text/markdown');
+    } catch (e) { toast('导出失败：' + e.message); }
     return;
   }
 
   if (act === 'copy-json') {
-    await copyText(JSON.stringify(memo, null, 2));
+    await copyText(JSON.stringify((await api('/api/memos/' + memo.id)).memo, null, 2));
     toast('JSON 已复制');
     return;
   }
@@ -1210,11 +1252,9 @@ function syncScrim() {
 }
 function openRail() {
   APP().classList.add('rail-open');
-  if (!$('#rail-tabs .chip.active')) activateRailTab('ask');
-  $('#rail-input').hidden = state.aiSkill !== 'ask';
   APP().classList.remove('side-open');
   syncScrim();
-  setTimeout(() => { const ask = $('#ask-input'); (state.aiSkill === 'ask' && ask ? ask : $('#btn-ai-run')).focus(); }, 200);
+  $('#ask-input').focus();
 }
 function closeRail() { APP().classList.remove('rail-open'); syncScrim(); }
 function toggleRail() { if (APP().classList.contains('rail-open')) closeRail(); else openRail(); }
@@ -1238,156 +1278,148 @@ if (btnExpand) {
 }
 syncSideExpand();
 
-let currentAi = { skill: null, text: '', payload: {} };
-let aiController = null;
-function cancelAi() {
-  if (aiController) aiController.abort();
-  aiController = null;
-  $('#rail-body').classList.remove('streaming');
-}
-
-async function runAi(skill, payload = {}) {
-  if (!state.llm.hasKey) { toast('先到设置里填模型 API Key'); $('#btn-settings').click(); return; }
-  cancelAi();
-  const controller = new AbortController();
-  aiController = controller;
-  const result = { skill, text: '', payload };
-  const body = $('#rail-body');
-  const paint = makeMdPainter(body);
-  body.classList.remove('streaming');
-  body.innerHTML = '<p class="thinking muted small">思考中<i></i><i></i><i></i></p>';
-  $('#btn-ai-save').hidden = true;
-  currentAi = result;
-  try {
-    const res = await fetch('/api/ai/' + skill, {
-      signal: controller.signal,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (aiController !== controller) return;
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'HTTP ' + res.status);
-    }
-    body.innerHTML = '';
-    body.classList.add('streaming');
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (aiController !== controller) { await reader.cancel(); return; }
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split('\u000a\u000a');
-      buf = parts.pop() || '';
-      for (const part of parts) {
-        const line = part.trim();
-        if (!line.startsWith('data:')) continue;
-        const json = JSON.parse(line.slice(5).trim());
-        if (json.error) throw new Error(json.error);
-        if (json.delta) {
-          currentAi.text += json.delta;
-          paint(currentAi.text);
-        }
+// 对话与洞察共用流式接口。只有完整结束的回复才可保存或带进下一轮。
+async function streamAi(skill, payload, signal, onText) {
+  const res = await fetch('/api/ai/' + skill, {
+    signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'HTTP ' + res.status);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', text = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    signal.throwIfAborted();
+    if (done) throw new Error('连接中断，请重试');
+    buf += dec.decode(value, { stream: true });
+    const events = buf.split('\n\n');
+    buf = events.pop();
+    for (const event of events) {
+      if (!event.startsWith('data:')) continue;
+      const data = JSON.parse(event.slice(5));
+      if (data.error) throw new Error(data.error);
+      if (data.delta) {
+        text += data.delta;
+        onText(text);
       }
+      if (data.done) return { text, memoIds: data.memoIds || [] };
     }
-    paint(currentAi.text, true);
-    body.classList.remove('streaming');
-    $('#btn-ai-save').hidden = !currentAi.text;
-    return result;
+  }
+}
+
+const railHistory = [];
+const railBody = $('#rail-body');
+const welcome = $('#rail-welcome');
+const askInput = $('#ask-input');
+const sendButton = $('#btn-ai-run');
+let railRequest = null;
+
+function setRailRequest(controller) {
+  railRequest = controller;
+  $('#btn-insight-chat').disabled = !!controller;
+  sendButton.textContent = controller ? '停止' : '发送';
+  sendButton.title = controller ? '停止生成' : 'Enter 发送，Shift + Enter 换行';
+  $('#rail-tabs').querySelectorAll('button').forEach(btn => { btn.disabled = !!controller; });
+}
+
+function resetRail() {
+  railRequest?.abort();
+  setRailRequest(null);
+  railHistory.length = 0;
+  railBody.replaceChildren(welcome);
+  askInput.value = '';
+  askInput.focus();
+}
+
+function addMessage(role, text) {
+  welcome.remove();
+  const el = document.createElement('div');
+  el.className = 'chat-' + role;
+  el.textContent = text;
+  railBody.appendChild(el);
+  railBody.scrollTop = railBody.scrollHeight;
+  return el;
+}
+
+async function saveAiMemo(button, title, text) {
+  button.disabled = true;
+  try {
+    await api('/api/memos', { method: 'POST', body: { content: title + '\n' + text } });
+    button.hidden = true;
+    toast('已存为笔记');
+    await refreshBootstrap();
+    if (!document.body.classList.contains('single-mode')) await loadMemos();
+  } catch (e) { toast(e.message); }
+  finally { button.disabled = false; }
+}
+
+async function sendTurn(skill = 'ask', label = askInput.value.trim()) {
+  if (railRequest || !label) return;
+  if (!state.llm.hasKey) { toast('先到设置里填模型 API Key'); $('#btn-settings').click(); return; }
+  const isChat = skill === 'ask';
+  const history = railHistory.slice(-3).join('\n\n');
+  const payload = isChat ? { question: label, history } : {};
+  if (isChat) askInput.value = '';
+  const controller = new AbortController();
+  setRailRequest(controller);
+  addMessage('user', label);
+  const answer = addMessage('answer', '正在读笔记…');
+  answer.classList.add('md');
+  const paint = makeMdPainter(answer);
+  try {
+    const { text } = await streamAi(skill, payload, controller.signal, partial => {
+      const follow = railBody.scrollHeight - railBody.scrollTop - railBody.clientHeight < 50;
+      paint(partial);
+      if (follow) railBody.scrollTop = railBody.scrollHeight;
+    });
+    if (controller.signal.aborted) return;
+    const follow = railBody.scrollHeight - railBody.scrollTop - railBody.clientHeight < 50;
+    paint(text, true);
+    railHistory.push('我：' + label.slice(0, 500) + '\nAI：' + text.slice(0, 3400));
+    const save = document.createElement('button');
+    save.className = 'ghost-btn chat-save';
+    save.textContent = '存为笔记';
+    save.onclick = () => saveAiMemo(save, '#AI/' + (isChat ? '笔记对话' : label), text);
+    railBody.appendChild(save);
+    if (follow) railBody.scrollTop = railBody.scrollHeight;
   } catch (e) {
-    if (aiController !== controller || controller.signal.aborted) return;
-    body.classList.remove('streaming');
-    body.innerHTML = '<p class="muted small">生成失败：' + escapeHtml(e.message) + '</p>';
-  } finally { if (aiController === controller) aiController = null; }
-}
-
-/* 右侧面板默认是「跟 AI 对话」：打开时若没有激活的 chip，就选 ask */
-function activateRailTab(skill) {
-  state.aiSkill = skill;
-  const chips = $('#rail-tabs').querySelectorAll('.chip');
-  chips.forEach((c) => c.classList.toggle('active', c.dataset.ai === skill));
-  const ask = skill === 'ask';
-  $('#rail-input').hidden = !ask;
-  const run = $('#btn-ai-run');
-  if (run) run.textContent = ask ? '问一下' : '生成';
-  const body = $('#rail-body');
-  if (body && !body.classList.contains('streaming') && !(currentAi && currentAi.text)) {
-    body.innerHTML = '<p class="muted small">' + (ask
-      ? '输入问题，AI 会检索本地笔记作答；聊过的内容会记住上下文。'
-      : '选一个技能，AI 会读取本地笔记生成内容。结果只保存在本地。') + '</p>';
+    if (railRequest !== controller) return;
+    answer.textContent = controller.signal.aborted ? '已停止生成' : '生成失败：' + e.message;
+    if (isChat && !askInput.value) askInput.value = label;
+  } finally {
+    if (railRequest === controller) setRailRequest(null);
   }
 }
 
-/* 追问上下文：从洞察带过来的正文 + 最近几轮对话 */
-let railSeed = '';
-let railHistory = [];
-
-function railReset(seed = '') {
-  cancelAi();
-  railSeed = seed || '';
-  railHistory = [];
-}
-
-async function askAi(q) {
-  const question = q.trim();
-  if (!question) { toast('先输入问题'); return; }
-  let payload = question;
-  const parts = [];
-  if (railSeed) parts.push('【刚才的洞察】\n' + railSeed.slice(0, 6000));
-  if (railHistory.length) {
-    parts.push('【之前的对话】\n' + railHistory.slice(-6).map((m) => (m.role === 'user' ? '我：' : 'AI：') + m.text).join('\n'));
-  }
-  if (parts.length) payload = parts.join('\n\n') + '\n\n【新问题】' + question;
-  railHistory.push({ role: 'user', text: question });
-  $('#ask-input').value = '';
-  const history = railHistory;
-  const result = await runAi('ask', { question: payload });
-  if (result && result === currentAi && history === railHistory && result.text) history.push({ role: 'ai', text: result.text.slice(0, 1500) });
-}
-
-$('#rail-tabs').addEventListener('click', (e) => {
-  const chip = e.target.closest('.chip');
-  if (!chip) return;
-  cancelAi();
-  currentAi = { skill: null, text: '', payload: {} };
-  $('#rail-tabs').querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
-  chip.classList.add('active');
-  state.aiSkill = chip.dataset.ai;
-  $('#rail-input').hidden = state.aiSkill !== 'ask';
-  $('#rail-body').innerHTML = '<p class="muted small">' + (state.aiSkill === 'ask' ? '输入问题，AI 会检索本地笔记作答。' : '点击「生成」，AI 会读取本地笔记。') + '</p>';
-  $('#btn-ai-save').hidden = true;
-  if (state.aiSkill === 'ask') $('#ask-input').focus();
-});
-
-$('#btn-ai-run').onclick = () => {
-  const skill = state.aiSkill;
-  if (skill === 'ask') return askAi($('#ask-input').value);
-  return runAi(skill, {});
+$('#btn-ai-new').onclick = resetRail;
+sendButton.onclick = () => railRequest ? railRequest.abort() : sendTurn();
+askInput.onkeydown = e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  sendTurn();
+};
+$('#rail-tabs').onclick = e => {
+  const btn = e.target.closest('[data-ai]');
+  if (!btn) return;
+  if (btn.dataset.ai === 'insight') return openInsight();
+  sendTurn(btn.dataset.ai, btn.textContent);
 };
 
-/* 洞察结果：带着这条洞察继续对话 */
 $('#btn-insight-chat').onclick = () => {
-  const text = (insightState && insightState.text) ? insightState.text : ($('#insight-result-body').textContent || '');
-  const title = ($('#insight-result-title').textContent || '').trim();
-  if (!text.trim()) { toast('先生成一条洞察'); return; }
-  railReset('视角：' + (title || '未命名') + '\n' + text.trim());
+  if (!insightState.text) return;
   dlgInsight.close();
   openRail();
-  activateRailTab('ask');
-  $('#rail-body').innerHTML = '<p class="muted small">已把这条洞察带进对话，接着问就行（比如“那我该怎么改？”）。</p>';
-  setTimeout(() => $('#ask-input').focus(), 120);
-};
-
-$('#btn-ai-save').onclick = async () => {
-  if (!currentAi.text) return;
-  const title = { 'daily-review': '每日回顾', 'weekly-summary': '本周小结', 'random-walk': '随机漫步', insight: 'AI 洞察', ask: '问笔记' }[currentAi.skill] || 'AI';
-  await api('/api/memos', { method: 'POST', body: { content: '#AI/' + title + '\u000a' + currentAi.text } });
-  await refreshBootstrap();
-  await loadMemos();
-  toast('已存为笔记');
+  const title = insightState.title;
+  addMessage('user', 'AI 洞察 · ' + title);
+  const answer = addMessage('answer', '');
+  answer.classList.add('md');
+  answer.innerHTML = renderMarkdown(insightState.text);
+  railHistory.push('洞察 · ' + title + '\n' + insightState.text.slice(0, 4000));
+  railBody.scrollTop = railBody.scrollHeight;
 };
 
 /* ---------------- 标签建议 ---------------- */
@@ -1641,204 +1673,223 @@ if (btnExport) btnExport.onclick = () => { window.location.href = '/api/export';
 $('#btn-more').onclick = () => loadMemos({ append: true });
 
 /* ---------------- AI 洞察 ---------------- */
-const insightState = { scope: { tag: '', days: 0 }, custom: false, perspectives: [], summary: null, running: false, current: null, text: '', target: null };
-const CATEGORY_ORDER = ['复盘整理', '自我觉察', '思维决策', '大师视角'];
 const dlgInsight = $('#insight');
+const insightState = { scope: { days: 30, tag: '' }, selected: 'default', tasks: [], title: '', text: '' };
+let scopeVersion = 0;
+let insightRequest = null;
+let resultFrom = 'picker';
 
-function insightScopeText() {
-  const s = insightState.summary;
-  if (!s) return '读取范围…';
-  const parts = [s.count + ' 条笔记', s.tags + ' 标签', s.days + ' 天'];
-  if (s.scope && s.scope.tag) parts.push('#' + s.scope.tag);
-  return parts.join(' / ');
+function insightView(view) {
+  insightRequest?.abort();
+  insightRequest = null;
+  for (const id of ['picker', 'history', 'result']) {
+    $('#insight-' + id).hidden = id !== view;
+  }
+  $('#btn-insight-history').hidden = view === 'history';
 }
 
-function renderInsightPicker() {
-  $('#insight-scope-text').textContent = insightScopeText();
-  const grid = $('#insight-grid');
-  grid.innerHTML = '';
-  const cats = [...new Set(insightState.perspectives.map((p) => p.category))];
-  cats.sort((a, b) => {
-    const ia = CATEGORY_ORDER.indexOf(a); const ib = CATEGORY_ORDER.indexOf(b);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+const insightIcons = new Set(['default', 'changes', 'connections', 'decisions', 'open-loops', 'questions']);
+function selectTask(id) {
+  insightState.selected = id;
+  $('#insight-grid').querySelectorAll('button').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.id === id));
   });
-  for (const cat of cats) {
-    const h = document.createElement('div');
-    h.className = 'insight-cat';
-    h.textContent = cat;
-    grid.appendChild(h);
-    const row = document.createElement('div');
-    row.className = 'insight-row';
-    for (const p of insightState.perspectives.filter((x) => x.category === cat)) {
-      const btn = document.createElement('button');
-      btn.className = 'insight-card';
-      btn.dataset.id = p.id;
-      btn.innerHTML =
-        '<div class="insight-top"><span class="insight-ico">' + escapeHtml(p.icon || '✧') + '</span><span class="insight-plus">＋</span></div>' +
-        '<h4>' + escapeHtml(p.name) + (p.badge ? ' <span class="insight-badge">' + escapeHtml(p.badge) + '</span>' : '') +
-        (p.author ? ' <span class="by">by ' + escapeHtml(p.author) + '</span>' : '') + '</h4>' +
-        '<p>' + escapeHtml(p.description) + '</p>' +
-        '<p class="insight-range">建议范围：' + escapeHtml(p.range) + '</p>';
-      btn.onclick = () => runInsight(p);
-      row.appendChild(btn);
-    }
-    grid.appendChild(row);
-  }
 }
 
 async function loadInsightScope() {
-  const q = new URLSearchParams();
-  if (insightState.scope.days) q.set('days', String(insightState.scope.days));
-  if (insightState.scope.tag) q.set('tag', insightState.scope.tag);
-  const data = await api('/api/insights?' + q.toString());
-  insightState.perspectives = data.perspectives;
-  insightState.summary = data.summary;
-  renderInsightPicker();
-}
-
-async function openInsight(memoId = null) {
-  insightState.target = memoId;
-  $('#insight-picker').hidden = false;
-  $('#insight-result').hidden = true;
-  $('#insight-history').hidden = true;
-  $('#scope-editor').hidden = true;
-  const sel = $('#scope-tag');
-  sel.innerHTML = '<option value="">不限标签</option>' +
-    state.tags.map((t) => '<option value="' + escapeHtml(t.name) + '">#' + escapeHtml(t.name) + '</option>').join('');
-  sel.value = insightState.scope.tag || '';
-  $('#scope-days').value = String(insightState.scope.days || 0);
-  dlgInsight.showModal();
-  try { await loadInsightScope(); }
-  catch (e) { toast('读取洞察视角失败：' + e.message); }
-}
-
-$('#nav-insight').onclick = (e) => { e.preventDefault(); openInsight(); };
-$('#btn-insight-close').onclick = () => dlgInsight.close();
-$('#btn-insight-scope').onclick = (e) => { e.preventDefault(); $('#scope-editor').hidden = !$('#scope-editor').hidden; };
-$('#btn-scope-apply').onclick = async () => {
-  insightState.scope = { days: Number($('#scope-days').value) || 0, tag: $('#scope-tag').value || '' };
-  insightState.custom = true;
-  $('#scope-editor').hidden = true;
-  await loadInsightScope();
-};
-
-async function runInsight(p) {
-  if (insightState.running) return;
-  if (!state.llm.hasKey) { toast('先到设置里填模型 API Key'); $('#btn-settings').click(); return; }
-  insightState.running = true;
-  insightState.current = p;
-  insightState.text = '';
-  const scope = { ...insightState.scope };
-  if (!insightState.custom && !scope.tag && p.days) scope.days = p.days;
-
-  $('#insight-picker').hidden = true;
-  $('#insight-history').hidden = true;
-  $('#insight-result').hidden = false;
-  $('#insight-result-title').textContent = p.name;
-  $('#insight-result-sub').textContent = p.single ? '这条笔记' : (!insightState.custom && p.days ? '建议范围：' + p.range : insightScopeText());
-  const body = $('#insight-result-body');
-  const paint = makeMdPainter(body);
-  body.textContent = '正在读你的笔记…';
-  $('#btn-insight-save').hidden = true;
-
-  const payload = p.single ? { memoId: p.memoId || insightState.target, insightSingle: true } : { perspective: p.id, scope };
+  const version = ++scopeVersion;
+  const scope = { days: Number($('#scope-days').value), tag: $('#scope-tag').value };
+  insightState.scope = scope;
+  const summary = $('#insight-scope-text');
+  summary.textContent = '正在读取…';
+  $('#btn-insight-run').disabled = true;
   try {
-    const res = await fetch('/api/ai/insight', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'HTTP ' + res.status);
+    const data = await api('/api/insights?' + new URLSearchParams(scope));
+    if (version !== scopeVersion) return;
+    insightState.tasks = data.perspectives;
+    const { count, days, range } = data.summary;
+    summary.textContent = count ? count + ' 条笔记 · 覆盖 ' + days + ' 天' : '没有笔记，请调整范围';
+    insightState.subtitle = range + ' · ' + count + ' 条笔记';
+    const grid = $('#insight-grid');
+    grid.replaceChildren();
+    for (const task of insightState.tasks) {
+      const btn = document.createElement('button');
+      btn.className = 'insight-card';
+      btn.dataset.id = task.id;
+      const icon = insightIcons.has(task.id)
+        ? '<svg class="ui-icon"><use href="/icons.svg#' + task.id + '"/></svg>'
+        : escapeHtml(task.icon);
+      btn.innerHTML = '<span class="insight-ico" aria-hidden="true">' + icon +
+        '</span><strong>' + escapeHtml(task.name) + '</strong><p>' + escapeHtml(task.description) + '</p>';
+      btn.onclick = () => selectTask(task.id);
+      grid.appendChild(btn);
     }
-    body.textContent = '';
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split('\u000a\u000a');
-      buf = parts.pop() || '';
-      for (const part of parts) {
-        const line = part.trim();
-        if (!line.startsWith('data:')) continue;
-        const json = JSON.parse(line.slice(5).trim());
-        if (json.error) throw new Error(json.error);
-        if (json.delta) {
-          insightState.text += json.delta;
-          paint(insightState.text);
-        }
-      }
-    }
-    paint(insightState.text, true);
-    $('#btn-insight-save').hidden = !insightState.text;
+    if (!insightState.tasks.length) { summary.textContent = '没有可用的洞察任务'; return; }
+    selectTask(insightState.tasks.find(p => p.id === insightState.selected)?.id || insightState.tasks[0].id);
+    $('#btn-insight-run').disabled = !count;
   } catch (e) {
-    body.textContent = '生成失败：' + e.message;
-  } finally {
-    insightState.running = false;
+    if (version === scopeVersion) summary.textContent = '读取失败：' + e.message;
   }
 }
 
-$('#btn-insight-back').onclick = () => { $('#insight-result').hidden = true; $('#insight-picker').hidden = false; };
+function openInsight(memoId = null) {
+  insightView('picker');
+  const sel = $('#scope-tag');
+  sel.innerHTML = '<option value="">不限标签</option>' +
+    state.tags.map(t => '<option value="' + escapeHtml(t.name) + '">#' + escapeHtml(t.name) + '</option>').join('');
+  sel.value = insightState.scope.tag;
+  if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+  dlgInsight.showModal();
+  loadInsightScope();
+  if (memoId) runInsight('单条洞察', '仅此条笔记', { memoId });
+}
+
+$('#nav-insight').onclick = e => { e.preventDefault(); openInsight(); };
+$('#btn-insight-close').onclick = () => dlgInsight.close();
+dlgInsight.onclose = () => {
+  if (dlgInsight.open) return;
+  insightRequest?.abort();
+  scopeVersion++;
+};
+$('#scope-days').onchange = $('#scope-tag').onchange = loadInsightScope;
+$('#btn-insight-run').onclick = () => {
+  const task = insightState.tasks.find(p => p.id === insightState.selected);
+  if (!task) return;
+  runInsight(task.name, insightState.subtitle, {
+    perspective: task.id, scope: insightState.scope, focus: $('#insight-focus').value.trim(),
+  });
+};
+
+function showResult(title, sub, from) {
+  resultFrom = from;
+  insightView('result');
+  insightState.title = title;
+  insightState.text = '';
+  $('#insight-result-title').textContent = title;
+  $('#insight-result-sub').textContent = sub;
+  $('#insight-sources').hidden = true;
+  $('.insight-result-foot').hidden = true;
+  $('#btn-insight-save').hidden = false;
+  $('#btn-insight-chat').disabled = !!railRequest;
+}
+
+function finishResult(text, ids) {
+  insightState.text = text;
+  const body = $('#insight-result-body');
+  body.innerHTML = renderMarkdown(text);
+  body.scrollTop = 0;
+  $('.insight-result-foot').hidden = false;
+  const sources = $('#insight-sources');
+  sources.hidden = !ids.length;
+  sources.open = false;
+  sources.querySelector('summary').textContent = '核对原文（' + ids.length + ' 条）';
+  const list = sources.querySelector('div');
+  list.replaceChildren();
+  const buttons = ids.map((id, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = '[' + (i + 1) + ']';
+    btn.onclick = async () => {
+      const preview = document.createElement('p');
+      sources.open = true;
+      list.querySelector('[aria-pressed="true"]')?.removeAttribute('aria-pressed');
+      btn.setAttribute('aria-pressed', 'true');
+      list.firstElementChild.replaceWith(preview);
+      list.scrollTop = 0;
+      preview.textContent = '读取中…';
+      try {
+        const { memo } = await api('/api/memos/' + id);
+        preview.textContent = memo ? btn.textContent + ' ' + new Date(memo.created_at).toLocaleString() + '\n' + memo.content : '原笔记已删除';
+      } catch { preview.textContent = '无法读取原笔记'; }
+    };
+    list.appendChild(btn);
+    return btn;
+  });
+  const preview = document.createElement('p');
+  preview.textContent = '点击编号查看对应笔记的当前内容';
+  list.prepend(preview);
+  if (!buttons.length) return;
+
+  // 只替换正文中的有效编号，保留链接、代码块和无对应材料的数字。
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.parentElement.closest('code, a') && node.data.includes('[')) nodes.push(node);
+  }
+  for (const node of nodes) {
+    const fragment = document.createDocumentFragment();
+    let start = 0;
+    for (const match of node.data.matchAll(/\[(\d+)\]/g)) {
+      const source = buttons[Number(match[1]) - 1];
+      if (!source) continue;
+      const cite = document.createElement('button');
+      cite.className = 'insight-cite';
+      cite.textContent = match[0];
+      cite.title = '查看原笔记 ' + match[1];
+      cite.onclick = () => source.click();
+      fragment.append(node.data.slice(start, match.index), cite);
+      start = match.index + match[0].length;
+    }
+    if (start) {
+      fragment.append(node.data.slice(start));
+      node.replaceWith(fragment);
+    }
+  }
+}
+
+async function runInsight(title, sub, payload) {
+  if (!state.llm.hasKey) {
+    dlgInsight.close();
+    $('#btn-settings').click();
+    toast('先到设置里填模型 API Key');
+    return;
+  }
+  showResult(title, sub, 'picker');
+  const controller = new AbortController();
+  insightRequest = controller;
+  const body = $('#insight-result-body');
+  body.textContent = '正在读你的笔记…';
+  try {
+    const result = await streamAi('insight', payload, controller.signal, makeMdPainter(body));
+    if (!controller.signal.aborted) finishResult(result.text, result.memoIds);
+  } catch (e) {
+    if (!controller.signal.aborted) body.textContent = '生成失败：' + e.message;
+  } finally {
+    if (insightRequest === controller) insightRequest = null;
+  }
+}
+
+$('#btn-insight-back').onclick = () => insightView(resultFrom);
 $('#btn-insight-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(insightState.text); toast('已复制'); }
   catch { toast('复制失败，请手动选中'); }
 };
-$('#btn-insight-save').onclick = async () => {
-  if (!insightState.text) return;
-  const title = '#AI洞察/' + (insightState.current ? insightState.current.name : '洞察');
-  await api('/api/memos', { method: 'POST', body: { content: title + '\u000a' + insightState.text } });
-  await refreshBootstrap();
-  await loadMemos();
-  toast('已存为笔记');
-  $('#btn-insight-save').hidden = true;
-};
+$('#btn-insight-save').onclick = e => saveAiMemo(e.currentTarget, '#AI洞察/' + insightState.title, insightState.text);
 
 $('#btn-insight-history').onclick = async () => {
-  $('#insight-picker').hidden = true;
-  $('#insight-result').hidden = true;
-  $('#insight-history').hidden = false;
+  insightView('history');
   const box = $('#history-list');
-  box.innerHTML = '<p class="muted small">读取中…</p>';
+  box.textContent = '读取中…';
   try {
     const { notes } = await api('/api/insights/history?limit=30');
-    box.innerHTML = '';
-    if (!notes.length) { box.innerHTML = '<p class="muted small">还没有洞察记录。选一个视角试着生成一次。</p>'; return; }
+    box.replaceChildren();
+    if (!notes.length) { box.textContent = '还没有洞察记录'; return; }
     for (const n of notes) {
-      const name = String(n.kind).startsWith('insights/') ? String(n.kind).slice(9) : 'insight';
-      const p = insightState.perspectives.find((x) => x.id === name);
+      const name = n.name || 'AI 洞察';
+      const date = new Date(n.created_at).toLocaleString();
       const el = document.createElement('button');
       el.className = 'history-item';
-      el.innerHTML =
-        '<div class="hi-top"><span class="hi-name">' + escapeHtml(p ? p.name : name) + '</span><span>' + new Date(n.created_at).toLocaleString() + '</span></div>' +
-        '<p>' + escapeHtml(String(n.content).replace(/\s+/g, ' ').slice(0, 90)) + '</p>';
+      el.innerHTML = '<div class="hi-top"><span class="hi-name">' + escapeHtml(name) +
+        '</span><span>' + date + '</span></div><p>' + escapeHtml(n.content.replace(/\s+/g, ' ').slice(0, 90)) + '</p>';
       el.onclick = () => {
-        insightState.text = n.content;
-        insightState.current = p || { name };
-        $('#insight-history').hidden = true;
-        $('#insight-result').hidden = false;
-        $('#insight-result-title').textContent = (p ? p.name : name) + ' · 历史';
-        $('#insight-result-sub').textContent = '';
-        $('#insight-result-body').innerHTML = renderMarkdown(n.content);
-        $('#btn-insight-save').hidden = false;
+        showResult(name, date, 'history');
+        finishResult(n.content, n.memo_ids || []);
       };
       box.appendChild(el);
     }
-  } catch (e) { box.innerHTML = '<p class="muted small">读取失败：' + escapeHtml(e.message) + '</p>'; }
+  } catch (e) { box.textContent = '读取失败：' + e.message; }
 };
-$('#btn-insight-back2').onclick = () => { $('#insight-history').hidden = true; $('#insight-picker').hidden = false; };
-
-$('#btn-insight-more').onclick = () => {
-  $('#insight-picker').hidden = true;
-  $('#insight-result').hidden = false;
-  $('#insight-result-title').textContent = '自定义视角';
-  $('#btn-insight-save').hidden = true;
-  $('#insight-result-body').textContent =
-    '视角就是一个提示词文件，一个文件一张卡片：\n\n  prompts/insights/<id>.md\n\n文件头写 name / author / category / range / days / icon / description / system，正文里可以用：\n\n  {{memos}}   选中的笔记正文（带日期）\n  {{count}}   笔记条数\n  {{tags}}    涉及的标签数\n  {{range}}   范围描述\n\n存盘后重开这个窗口就能看到新卡片。';
-};
+$('#btn-insight-back2').onclick = () => insightView('picker');
 
 /* ---------------- 桌面壳（Electron）：窗口按钮由页面驱动 ---------------- */
 const shellBridge = (() => {
@@ -1924,13 +1975,21 @@ async function autoCheckUpdate() {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await refreshBootstrap();
-  await loadMemos();
-  await openFromQuery();
+  if (!await openFromQuery()) await loadMemos();
   updateHint();
-  if (!state.stats.total) draft.focus();
-  if (window.innerWidth < 1180) closeRail();
-  setTimeout(autoCheckUpdate, 1500);
-  activateRailTab(state.aiSkill);
+  if (!state.stats.total && !APP().classList.contains('rail-open')) draft.focus();
+  if (state.testMode) {
+    document.title = '拾念测试版 · Notidea';
+    document.body.classList.add('test-mode');
+    $('.brand-suffix').textContent = '测试版';
+    $('[data-win="close"]').title = '退出测试版';
+    $('#btn-check-update').hidden = true;
+    $('#btn-shortcut').closest('.update-row').hidden = true;
+    $('#btn-data-dir').hidden = true;
+    $('#update-note').textContent = '测试版使用独立数据和模型配置，关闭窗口后重新打开即可加载工作区最新代码。';
+  } else {
+    setTimeout(autoCheckUpdate, 1500);
+  }
 })();
 
 /* ---------------- 笔记菜单（⋯） ---------------- */
@@ -2020,7 +2079,8 @@ function openMemoMenu(card, btn) {
   const memo = state.memos.find((m) => m.id === Number(card.dataset.id));
   if (!memo) return;
   menu.querySelector('[data-menu="pin"]').textContent = memo.pinned ? '取消置顶' : '置顶';
-  menu.querySelector('[data-menu="comment"]').textContent = memo.comments ? '批注（' + memo.comments + '）' : '批注';
+  const count = Array.isArray(memo.comments) ? memo.comments.length : Number(memo.comments || 0);
+  menu.querySelector('[data-menu="comment"]').textContent = count ? '批注（' + count + '）' : '批注';
   const words = (memo.content || '').replace(/\s+/g, '').length;
   const edited = memo.updated_at && memo.updated_at - memo.created_at > 60000;
   menu.querySelector('.menu-sub').hidden = true;
@@ -2117,13 +2177,15 @@ function renderComments(list, comments) {
       b.disabled = true;
       let deleted = false;
       try {
-        await api('/api/comments/' + cid, { method: 'DELETE' });
+        const result = await api('/api/comments/' + cid, { method: 'DELETE' });
+        if (result?.deleted === false) toast('这条批注已被删除');
         deleted = true;
         commentLoads.set(card, (commentLoads.get(card) || 0) + 1);
         const memo = state.memos.find((m) => m.id === Number(card.dataset.id));
         if (memo) syncCommentCount(card, (Array.isArray(memo.comments) ? memo.comments.length : Number(memo.comments) || 0) - 1);
         item.remove();
         await Promise.all([loadComments(card), refreshReminderCount(), refreshBootstrap()]);
+        if (state.search) await loadMemos();
       } catch (e) {
         toast((deleted ? '批注已删除，刷新失败：' : '批注删除失败：') + e.message);
       } finally {
@@ -2135,6 +2197,7 @@ function renderComments(list, comments) {
 }
 
 const commentSaving = new Set();
+const commentDrafts = new Map();
 async function sendComment(card) {
   const id = Number(card.dataset.id);
   if (commentSaving.has(id)) return;
@@ -2151,6 +2214,13 @@ async function sendComment(card) {
     const { memo } = await api('/api/memos/' + id + '/comments', { method: 'POST', body: { content: text } });
     saved = true;
     if (input.value === original) input.value = '';
+    if (commentDrafts.get(id) === original) {
+      commentDrafts.delete(id);
+      if (!card.isConnected) {
+        const current = document.querySelector('.memo[data-id="' + id + '"] .comment-input input');
+        if (current && current.value === original) current.value = '';
+      }
+    }
     commentLoads.set(card, (commentLoads.get(card) || 0) + 1);
     if (memo) syncCommentCount(card, memo.comments);
     toast('批注已保存');
@@ -2184,7 +2254,9 @@ async function openFromQuery() {
     back.textContent = '← 回到全部笔记';
     document.querySelector('.topbar').prepend(back);
     document.title = '一条笔记 · 拾念';
+    return true;
   } catch (e) {
+    document.body.classList.remove('single-mode', 'float-mode');
     toast('打开失败：' + e.message);
   }
 }
@@ -2518,11 +2590,10 @@ $('#search').addEventListener('keydown', (e) => {
     pushRecent(q);
     if (state.searchMode === 'ai') {
       e.preventDefault();
-      const chip = document.querySelector('#rail-tabs [data-ai="ask"]');
-      if (chip) chip.click();
-      $('#ask-input').value = q;
       openRail();
-      runAi('ask', { question: q });
+      if (railRequest) { toast('请先等待当前回答完成'); return; }
+      askInput.value = q;
+      sendTurn();
     }
   }
 });
@@ -2755,13 +2826,27 @@ $('#sel-pin').onclick = async () => {
   toast('已置顶 ' + state.selected.size + ' 条');
   exitSelect(); await loadMemos();
 };
-$('#sel-export').onclick = () => {
+async function memoMarkdown(m) {
+  const { comments } = await api('/api/memos/' + m.id + '/comments');
+  if (!comments.length) return m.content + '\n';
+  const stamp = t => new Date(t).toLocaleString('zh-CN', { hour12: false });
+  const lines = comments.map(c => {
+    const reminder = c.remind_at ? ' · ' + (c.done ? '已完成' : '提醒') + ' ' + stamp(c.remind_at) : '';
+    return '- ' + stamp(c.created_at) + reminder + ' — ' + c.content.replace(/\n/g, '\n  ');
+  });
+  return m.content + '\n\n### 批注\n\n' + lines.join('\n') + '\n';
+}
+$('#sel-export').onclick = async () => {
   if (!state.selected.size) return toast('先选几条笔记');
-  const md = state.memos.filter((m) => state.selected.has(m.id)).map((m) => {
-    const d = new Date(m.created_at);
-    return '## ' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + fmtTime(m.created_at) + '\n\n' + m.content + '\n';
-  }).join('\n---\n\n');
-  downloadFile('notidea-' + state.selected.size + '-notes.md', md, 'text/markdown;charset=utf-8');
+  const notes = state.memos.filter(m => state.selected.has(m.id));
+  if (notes.length !== state.selected.size) return toast('选中的笔记已变化，请重新选择');
+  try {
+    const sections = await Promise.all(notes.map(async m => {
+      const d = new Date(m.created_at);
+      return '## ' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + fmtTime(m.created_at) + '\n\n' + await memoMarkdown(m);
+    }));
+    downloadFile('notidea-' + notes.length + '-notes.md', sections.join('\n---\n\n'), 'text/markdown;charset=utf-8');
+  } catch (e) { toast('导出失败：' + e.message); }
 };
 $('#sel-del').onclick = async () => {
   if (!state.selected.size) return toast('先选几条笔记');

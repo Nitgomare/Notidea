@@ -36,7 +36,7 @@ Copy-Item (Join-Path $root 'desktop\launcher.js') (Join-Path $app 'desktop')
 Copy-Item (Join-Path $root 'tools\release\open.vbs') (Join-Path $app 'desktop')
 
 New-Item -ItemType Directory -Path (Join-Path $app 'tools') -Force | Out-Null
-foreach ($t in @('make-shortcut.ps1', 'make-icon.py', 'selftest.js')) {
+foreach ($t in @('make-shortcut.ps1', 'make-icon.py')) {
   $src = Join-Path $root ('tools\' + $t)
   if (Test-Path $src) { Copy-Item $src (Join-Path $app 'tools') }
 }
@@ -73,7 +73,7 @@ if (Test-Path (Join-Path $eDist 'electron.exe')) {
   Copy-Item (Join-Path $full 'LICENSE') (Join-Path $full 'LICENSE.electron') -ErrorAction SilentlyContinue
   Write-Output 'electron    : yes'
 } else {
-  Write-Output 'electron    : MISSING（先跑 npm install）'
+  throw '缺少 Electron，请先运行 npm ci'
 }
 
 New-Item -ItemType Directory -Path (Join-Path $full 'runtime') -Force | Out-Null

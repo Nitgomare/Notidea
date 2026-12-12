@@ -33,6 +33,7 @@ internal static class Installer
     private static bool _skipUi;
     private static bool _noShortcut;
     private static bool _noLaunch;
+    private static bool _noRemember;
     private static string _localZip;
 
     private static string ConfigDir
@@ -76,6 +77,7 @@ internal static class Installer
             else if (a == "--yes") _skipUi = true;
             else if (a == "--no-shortcut") _noShortcut = true;
             else if (a == "--no-launch") _noLaunch = true;
+            else if (a == "--no-remember") _noRemember = true;
         }
         if (string.IsNullOrEmpty(_installDir)) _installDir = DefaultDir;
         _installDir = Path.GetFullPath(_installDir);
@@ -248,7 +250,7 @@ internal static class Installer
     {
         if (_form == null || _form.IsDisposed)
         {
-            if (error) Console.Error.WriteLine(text);
+            if (error) { Console.Error.WriteLine(text); Environment.ExitCode = 1; }
             return;
         }
         MessageBox.Show(_form, text, title, MessageBoxButtons.OK, error ? MessageBoxIcon.Error : MessageBoxIcon.Information);
@@ -266,8 +268,8 @@ internal static class Installer
                 http.Timeout = TimeSpan.FromMinutes(60);
                 http.DefaultRequestHeaders.Add("User-Agent", "notidea-installer");
 
-                var rel = await GetLatestAsync();
-                var zip = Path.Combine(Path.GetTempPath(), "notidea-" + rel.Version + ".zip");
+                var rel = string.IsNullOrEmpty(_localZip) ? await GetLatestAsync() : new Release { Version = "local" };
+                var zip = Path.Combine(Path.GetTempPath(), "notidea-" + Guid.NewGuid().ToString("N") + ".zip");
 
                 if (!string.IsNullOrEmpty(_localZip))
                 {
@@ -292,8 +294,16 @@ internal static class Installer
                     throw new Exception("解压失败：" + ex.Message);
                 }
 
-                if (!File.Exists(Path.Combine(stage, ExeName)))
-                    throw new Exception("安装包不完整（缺少 " + ExeName + "），请重新下载。");
+                foreach (var required in new[] { ExeName, "server.js", "package.json", "version.js", "runtime\\node.exe", "electron\\main.js", "public\\index.html" })
+                {
+                    if (!File.Exists(Path.Combine(stage, required)))
+                        throw new Exception("安装包不完整（缺少 " + required + "），请重新下载。");
+                }
+                if (!string.IsNullOrEmpty(_localZip))
+                {
+                    var match = Regex.Match(File.ReadAllText(Path.Combine(stage, "package.json")), @"""version""\s*:\s*""(\d+\.\d+\.\d+)""");
+                    if (match.Success) rel.Version = match.Groups[1].Value;
+                }
 
                 SetStep("正在安装到 " + dir + " …", 92);
                 Directory.CreateDirectory(dir);
@@ -316,8 +326,11 @@ internal static class Installer
 
                 try
                 {
-                    Directory.CreateDirectory(ConfigDir);
-                    File.WriteAllText(RememberFile, dir);
+                    if (!_noRemember)
+                    {
+                        Directory.CreateDirectory(ConfigDir);
+                        File.WriteAllText(RememberFile, dir);
+                    }
                 }
                 catch { }
 
@@ -438,7 +451,6 @@ internal static class Installer
             var name = Path.GetFileName(d);
             if (string.Equals(name, "data", StringComparison.OrdinalIgnoreCase)) continue;   // 不覆盖用户数据
             var target = Path.Combine(to, name);
-            if (Directory.Exists(target)) TryDeleteDir(target);
             CopyTree(d, target);
         }
         foreach (var f in Directory.GetFiles(from))

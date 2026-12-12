@@ -47,9 +47,9 @@ jobs:
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           cat > release-notes.md <<NOTES
           ## Notidea ${VERSION} macOS
-          优化批注交互：数量和提醒同步、加载顺序保护、删除失败反馈与焦点管理。
+          默认打开 AI 对话，新增六种洞察任务，优化日、周、月、年回顾。修复批注、提醒、搜索、标签、双向链接、导出及数据迁移问题。
           包含 Apple Silicon (arm64) 与 Intel (x64) 的 DMG 和应用 ZIP。
-          下载对应芯片的 DMG，将 Notidea 拖入“应用程序”；数据保存在用户 Application Support/Notidea。
+          下载对应芯片的 DMG，将 Notidea 拖入“应用程序”。数据保存在用户 Application Support/Notidea。
           两种架构通过原生构建、启动和退出冒烟检查，来源：https://github.com/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN
           **仅 ad-hoc 签名，未做 Apple Developer ID 签名或公证。** Gatekeeper 可能阻止首次打开。Mac 采用手动替换应用更新，升级前建议备份。
           此独立 macOS Release 不替换 Windows 默认最新版本。
