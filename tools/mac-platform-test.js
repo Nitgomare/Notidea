@@ -17,6 +17,7 @@ function loadData(platform, env = {}, pointer = '', existing = []) {
   const fakeFs = {
     existsSync: p => p.endsWith('data-dir.txt') ? !!pointer : existing.includes(p),
     readFileSync: () => pointer,
+    readdirSync: () => [],
     mkdirSync: p => writes.push(p),
     writeFileSync: (p, text) => writes.push([p, text]),
   };

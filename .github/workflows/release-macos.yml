@@ -47,7 +47,7 @@ jobs:
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           cat > release-notes.md <<NOTES
           ## Notidea ${VERSION} macOS
-          默认打开 AI 对话，新增六种洞察任务，优化日、周、月、年回顾。修复批注、提醒、搜索、标签、双向链接、导出及数据迁移问题。
+          拾念对话默认打开，支持今日拾零、一周脉络、本月剪影、年度长卷和偶然串联。AI 寻迹支持六个主题，可回到原文核对。修复批注、提醒、搜索、标签、双向链接、导出及数据迁移问题。
           包含 Apple Silicon (arm64) 与 Intel (x64) 的 DMG 和应用 ZIP。
           下载对应芯片的 DMG，将 Notidea 拖入“应用程序”。数据保存在用户 Application Support/Notidea。
           两种架构通过原生构建、启动和退出冒烟检查，来源：https://github.com/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN

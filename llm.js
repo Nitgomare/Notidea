@@ -71,7 +71,7 @@ function listPrompts() {
 
 const INSIGHT_DIR = path.join(PROMPT_DIR, 'insights');
 
-/** AI 洞察的"视角"：prompts/insights/*.md，一个文件就是一个视角 */
+/** 寻迹主题，每个 Markdown 文件对应一个主题 */
 // 增量更新会留下旧文件。保留旧标题供历史记录展示。
 const retiredInsights = {
   "act": "ACT 疗法",

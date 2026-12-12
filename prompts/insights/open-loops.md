@@ -1,6 +1,6 @@
 ---
-name: 未完的事
-category: 笔记洞察
+name: 待续清单
+category: 笔记寻迹
 icon: ◷
 order: 5
 description: 对照计划，找出待确认的进展

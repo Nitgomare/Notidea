@@ -1,6 +1,6 @@
 ---
-name: 笔记之间的联系
-category: 笔记洞察
+name: 跨页呼应
+category: 笔记寻迹
 icon: ∞
 order: 3
 description: 把不同话题中的相似经验连起来

@@ -1,6 +1,6 @@
 ---
-name: 想法的变化
-category: 笔记洞察
+name: 想法转折点
+category: 笔记寻迹
 icon: ↗
 order: 2
 description: 对照不同时期的看法和做法

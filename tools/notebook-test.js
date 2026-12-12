@@ -38,6 +38,26 @@ async function api(route, body, method = body ? 'POST' : 'GET', status = 200) {
   return route.endsWith('.ics') ? text : JSON.parse(text);
 }
 const media = { name:'a.png', mime:'image/png', dataBase64:'YWJj' };
+test('an older notebook is recognized by its schema without changing the original', () => {
+  const dir = path.join(root,'legacy');
+  fs.mkdirSync(dir);
+  const source = path.join(dir,'older.db');
+  const old = new DatabaseSync(source);
+  old.exec(`CREATE TABLE memos(id,slug,content,created_at,updated_at,pinned,source);
+    CREATE TABLE tags(id,name);
+    CREATE TABLE memo_tags(memo_id,tag_id);
+    INSERT INTO memos VALUES (1,'sample','保留的笔记',1,1,0,'local');`);
+  old.close();
+  fs.writeFileSync(path.join(dir,'other.db'),'unrelated file');
+  const bytes = fs.readFileSync(source);
+  require('node:child_process').execFileSync(process.execPath,['-e',"require('./lib/data-dir')"],{
+    cwd:root, env:{...process.env, APPDATA:root,HOME:root,NOTIDEA_TEST_DIR:'',NOTIDEA_DATA_DIR:dir}
+  });
+  assert.deepEqual(fs.readFileSync(source),bytes);
+  const copy = new DatabaseSync(path.join(dir,'notidea.db'),{ readOnly:true });
+  try { assert.equal(copy.prepare('SELECT content FROM memos').get().content,'保留的笔记'); }
+  finally { copy.close(); }
+});
 test('attachment failures leave neither notes nor partial files', async () => {
   await api('memos',{ content:'bad', files:[media,{ ...media, dataBase64:'' }] },'POST',400);
   assert.equal((await api('bootstrap')).stats.total,0);

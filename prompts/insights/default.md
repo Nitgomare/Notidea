@@ -1,6 +1,6 @@
 ---
-name: 反复出现的主题
-category: 笔记洞察
+name: 常写的事
+category: 笔记寻迹
 icon: ◎
 order: 1
 description: 找出在不同日期多次写到的事

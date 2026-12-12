@@ -1,6 +1,6 @@
 ---
-name: 值得再想的问题
-category: 笔记洞察
+name: 下一问
+category: 笔记寻迹
 icon: ？
 order: 6
 description: 从笔记里找到下一次写作的切口

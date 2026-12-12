@@ -18,7 +18,7 @@
       <button class="icon-btn" id="btn-collapse" title="收起侧栏">⟨</button>
     </div>
 
-    <section class="heat" id="heat">
+    <section class="heat" id="heat" aria-label="拾念日历">
       <div class="heat-stats">
         <div><b id="stat-total">0</b><span>笔记</span></div>
         <div><b id="stat-tags">0</b><span>标签</span></div>
@@ -29,7 +29,7 @@
       <div class="heat-months" id="heat-months"></div>
       <div class="heat-head">
         <button class="icon-btn" id="heat-prev" title="更早">‹</button>
-        <span id="heat-month">—</span>
+        <span id="heat-month" title="拾念日历 · 点击色块查看当天的记录">—</span>
         <button class="icon-btn" id="heat-next" title="更近">›</button>
       </div>
       <div class="heat-tip" id="heat-tip" hidden></div>
@@ -54,14 +54,14 @@
       <a href="#" data-filter="pinned" class="nav-item">
         <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#pin"/></svg></span><span>置顶</span>
       </a>
-      <a href="#" data-filter="random" class="nav-item">
-        <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#compass"/></svg></span><span>随机漫步</span>
+      <a href="#" data-filter="random" title="随机翻出 8 条旧笔记" class="nav-item">
+        <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#compass"/></svg></span><span>随手翻翻</span>
       </a>
       <a href="#" data-filter="reminders" class="nav-item" id="nav-reminders">
         <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#bell"/></svg></span><span>提醒</span><em id="stat-reminders">0</em>
       </a>
       <a href="#" id="nav-insight" class="nav-item">
-        <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg></span><span>AI 洞察</span>
+        <span class="nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg></span><span>AI 寻迹</span>
       </a>
     </nav>
 
@@ -135,8 +135,8 @@
         </button>
         <div class="pop search-pop" id="search-pop" hidden>
           <div class="pop-cap">快捷搜索</div>
-          <button class="opt" data-quick="onthisday">那年今日</button>
-          <button class="opt" data-quick="random">随机漫步</button>
+          <button class="opt" data-quick="onthisday">往年此日</button>
+          <button class="opt" data-quick="random">随手翻翻</button>
           <button class="opt" data-quick="pinned">置顶笔记</button>
           <div class="pop-cap" id="recent-cap" hidden>最近搜索</div>
           <div id="recent-list"></div>
@@ -215,7 +215,7 @@
             <svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 8v3.2l2 1.4M4 4.5l2-1.5M16 4.5l-2-1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
           <span class="remind-chip" id="remind-chip" hidden><span id="remind-chip-text"></span><button type="button" id="remind-chip-x" title="取消提醒">✕</button></span>
-          <button type="button" id="btn-tagsuggest" title="让 AI 建议标签">
+          <button type="button" id="btn-tagsuggest" title="AI 选签 · 根据草稿推荐标签">
             <svg viewBox="0 0 20 20" width="18" height="18"><path d="M10 2.8l1.6 4 4 1.6-4 1.6-1.6 4-1.6-4-4-1.6 4-1.6zM15.5 13.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor"/></svg>
           </button>
         </div>
@@ -249,25 +249,25 @@
     <footer class="foot muted">数据保存在本机 <code id="db-path"></code> · 只有 AI 功能会调用你配置的模型接口</footer>
   </main>
 
-  <aside class="rail" id="rail" aria-label="AI 对话">
+  <aside class="rail" id="rail" aria-label="拾念对话">
     <div class="rail-head">
-      <h3>AI 对话</h3>
+      <h3>拾念对话</h3>
       <button class="ghost-btn" id="btn-ai-new">＋ 新对话</button>
       <button class="icon-btn" id="btn-rail-close" title="收起">✕</button>
     </div>
     <div class="rail-body" id="rail-body" role="log" aria-label="当前对话">
       <div id="rail-welcome">
         <strong>想聊聊哪段记录？</strong>
-        <p>问问你的笔记，或选一项回顾。</p>
+        <p>直接提问，或从下方选一段时间回看。</p>
       </div>
     </div>
     <div class="rail-tabs" id="rail-tabs" aria-label="快捷操作">
-      <button data-ai="daily-review" title="回顾今天的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#sun"/></svg>每日回顾</button>
-      <button data-ai="weekly-summary" title="从本周一到今天"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#calendar"/></svg>本周小结</button>
-      <button data-ai="report-month" title="回顾本月的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#moon"/></svg>月度回顾</button>
-      <button data-ai="report-year" title="回顾今年的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#book"/></svg>年度回顾</button>
-      <button data-ai="random-walk" title="随机抽取最多 5 条笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#compass"/></svg>随机漫步</button>
-      <button data-ai="insight"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>AI 洞察</button>
+      <button data-ai="daily-review" title="回顾今天的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#sun"/></svg>今日拾零</button>
+      <button data-ai="weekly-summary" title="从本周一到今天"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#calendar"/></svg>一周脉络</button>
+      <button data-ai="report-month" title="回顾本月的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#moon"/></svg>本月剪影</button>
+      <button data-ai="report-year" title="回顾今年的笔记"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#book"/></svg>年度长卷</button>
+      <button data-ai="random-walk" title="随机抽取最多 5 条笔记，请 AI 找出可能的联系"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#compass"/></svg>偶然串联</button>
+      <button data-ai="insight" title="按时间与标签寻找笔记间的线索"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>AI 寻迹</button>
     </div>
     <div class="rail-input" id="rail-input">
       <textarea id="ask-input" rows="2" placeholder="问问我的笔记…" aria-label="对话内容"></textarea>
@@ -283,7 +283,7 @@
     <button class="ghost-btn danger" id="sel-del">删除</button>
     <button class="primary-btn" id="sel-done">完成</button>
   </div>
-  <button class="ai-fab" id="btn-ai-fab" title="AI（Alt+Shift+A）" aria-label="打开 AI"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg></button>
+  <button class="ai-fab" id="btn-ai-fab" title="拾念对话（Alt+Shift+A）" aria-label="打开拾念对话"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg></button>
 </div>
 
 <dialog id="settings" class="dialog">
@@ -295,7 +295,7 @@
       <label>模型名<input id="cfg-model" placeholder="deepseek-chat"></label>
       <label>温度<input id="cfg-temp" type="number" step="0.1" min="0" max="2"></label>
     </div>
-    <p class="muted small">温度控制"随机性"：0 每次都挑最可能的说法（稳、略死板），1 以上更发散；写笔记/洞察建议 0.6–0.8。</p>
+    <p class="muted small">温度控制"随机性"：0 每次都挑最可能的说法（稳、略死板），1 以上更发散；写笔记或使用寻迹时建议 0.6–0.8。</p>
     <p class="muted small" id="cfg-note"></p>
     <div class="update-row">
       <span class="muted small">版本 <b id="app-version">—</b></span>
@@ -341,9 +341,9 @@
 <dialog id="insight" class="dialog insight-dialog">
   <div class="dialog-body insight-body">
     <header class="insight-head">
-      <h3><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>AI 洞察</h3>
+      <h3><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>AI 寻迹</h3>
       <div class="insight-head-actions">
-        <button class="ghost-btn" id="btn-insight-history">历史洞察</button>
+        <button class="ghost-btn" id="btn-insight-history">寻迹记录</button>
         <button class="icon-btn" id="btn-insight-close" title="关闭">✕</button>
       </div>
     </header>
@@ -364,7 +364,7 @@
       <input id="insight-focus" maxlength="240" placeholder="想特别关注什么？例如，最近的写作计划（选填）" aria-label="特别关注的问题（选填）">
       <div class="insight-actions">
         <span class="muted small">发送给模型的笔记最多 150 条，长文会节选。</span>
-        <button class="primary-btn" id="btn-insight-run" disabled><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>生成洞察</button>
+        <button class="primary-btn" id="btn-insight-run" disabled><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#spark"/></svg>开始寻迹</button>
       </div>
     </div>
 
@@ -387,7 +387,7 @@
 
     <div id="insight-history" hidden>
       <div class="insight-result-head">
-        <span class="insight-result-title">历史洞察</span>
+        <span class="insight-result-title">寻迹记录</span>
         <button class="ghost-btn" id="btn-insight-back2">← 返回</button>
       </div>
       <div class="history-list" id="history-list"></div>
@@ -397,7 +397,7 @@
 
 <dialog id="share" class="dialog share-dialog">
   <div class="dialog-body">
-    <h3>分享这张卡片</h3>
+    <h3>分享念卡</h3>
     <p class="muted small" id="share-hint">长图适合发朋友圈；图片只在本机生成，不会上传。</p>
     <div class="share-stage">
       <canvas id="share-canvas" width="1080" height="1440"></canvas>

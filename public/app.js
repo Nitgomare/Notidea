@@ -571,7 +571,7 @@ function memoNode(m) {
       (backCount ? '<span class="memo-back" title="有几条笔记引用了它">↩ ' + backCount + '</span>' : '') +
       '<span class="memo-words muted small">' + words + ' 字' + (isEdited ? ' · 编辑于 ' + fmtTime(m.updated_at) : '') + '</span>' +
       '<div class="memo-actions">' +
-        '<button class="memo-ai" data-act="insight" title="用 AI 看这条笔记">✧<span class="ai-label"> AI 洞察</span></button>' +
+        '<button class="memo-ai" data-act="insight" title="单篇细读 · 用 AI 读这一条笔记">✧<span class="ai-label"> 单篇细读</span></button>' +
         '<button class="memo-dot" data-act="menu" title="更多">⋯</button>' +
       '</div>' +
     '</div>' +
@@ -709,13 +709,13 @@ $('#memo-list').addEventListener('click', async (ev) => {
 function renderListTitle() {
   const f = state.filter;
   const hasLabel = { notags: '无标签', images: '有图片', videos: '有视频', audio: '有语音', links: '有链接' }[state.has];
-  const title = state.view.onThisDay ? '那年今日' : hasLabel ? '全部笔记 · ' + hasLabel
+  const title = state.view.onThisDay ? '往年此日' : hasLabel ? '全部笔记 · ' + hasLabel
     : f.type === 'day' ? (() => { const [yy, mm, dd] = String(f.value).split('-').map(Number); return yy + ' 年 ' + mm + ' 月 ' + dd + ' 日'; })()
     : f.type === 'tag' ? '#' + f.value
     : f.type === 'today' ? '今日'
     : f.type === 'pinned' ? '置顶笔记'
     : f.type === 'reminders' ? '提醒'
-    : f.type === 'random' ? '随机漫步'
+    : f.type === 'random' ? '随手翻翻'
     : '全部笔记';
   const titleEl = $('#list-title');
   if (titleEl.textContent !== title) { titleEl.textContent = title; replayClass(titleEl, 'swap'); }
@@ -885,7 +885,7 @@ async function memoAction(act, card) {
     try {
       const { related } = await api('/api/memos/' + id + '/related?limit=5');
       if (!related.length) { box.innerHTML = '<span class="muted small">还没有足够相似的笔记</span>'; return; }
-      box.innerHTML = '<span class="rel-label">相关笔记</span>' + related.map((r) =>
+      box.innerHTML = '<span class="rel-label">相似笔记</span>' + related.map((r) =>
         '<span class="rel-chip" data-id="' + r.id + '" title="相似度 ' + r.score + '">' + escapeHtml(r.excerpt) + '</span>'
       ).join('');
     } catch (e) { box.innerHTML = '<span class="muted small">' + escapeHtml(e.message) + '</span>'; }
@@ -1383,7 +1383,7 @@ async function sendTurn(skill = 'ask', label = askInput.value.trim()) {
     const save = document.createElement('button');
     save.className = 'ghost-btn chat-save';
     save.textContent = '存为笔记';
-    save.onclick = () => saveAiMemo(save, '#AI/' + (isChat ? '笔记对话' : label), text);
+    save.onclick = () => saveAiMemo(save, '#AI/' + (isChat ? '拾念对话' : label), text);
     railBody.appendChild(save);
     if (follow) railBody.scrollTop = railBody.scrollHeight;
   } catch (e) {
@@ -1414,11 +1414,11 @@ $('#btn-insight-chat').onclick = () => {
   dlgInsight.close();
   openRail();
   const title = insightState.title;
-  addMessage('user', 'AI 洞察 · ' + title);
+  addMessage('user', 'AI 寻迹 · ' + title);
   const answer = addMessage('answer', '');
   answer.classList.add('md');
   answer.innerHTML = renderMarkdown(insightState.text);
-  railHistory.push('洞察 · ' + title + '\n' + insightState.text.slice(0, 4000));
+  railHistory.push('寻迹 · ' + title + '\n' + insightState.text.slice(0, 4000));
   railBody.scrollTop = railBody.scrollHeight;
 };
 
@@ -1672,7 +1672,7 @@ const btnExport = $('#btn-export');
 if (btnExport) btnExport.onclick = () => { window.location.href = '/api/export'; };
 $('#btn-more').onclick = () => loadMemos({ append: true });
 
-/* ---------------- AI 洞察 ---------------- */
+/* ---------------- AI 寻迹 ---------------- */
 const dlgInsight = $('#insight');
 const insightState = { scope: { days: 30, tag: '' }, selected: 'default', tasks: [], title: '', text: '' };
 let scopeVersion = 0;
@@ -1724,7 +1724,7 @@ async function loadInsightScope() {
       btn.onclick = () => selectTask(task.id);
       grid.appendChild(btn);
     }
-    if (!insightState.tasks.length) { summary.textContent = '没有可用的洞察任务'; return; }
+    if (!insightState.tasks.length) { summary.textContent = '没有可用的寻迹主题'; return; }
     selectTask(insightState.tasks.find(p => p.id === insightState.selected)?.id || insightState.tasks[0].id);
     $('#btn-insight-run').disabled = !count;
   } catch (e) {
@@ -1741,7 +1741,7 @@ function openInsight(memoId = null) {
   if (sel.selectedIndex < 0) sel.selectedIndex = 0;
   dlgInsight.showModal();
   loadInsightScope();
-  if (memoId) runInsight('单条洞察', '仅此条笔记', { memoId });
+  if (memoId) runInsight('单篇细读', '仅此条笔记', { memoId });
 }
 
 $('#nav-insight').onclick = e => { e.preventDefault(); openInsight(); };
@@ -1864,7 +1864,7 @@ $('#btn-insight-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(insightState.text); toast('已复制'); }
   catch { toast('复制失败，请手动选中'); }
 };
-$('#btn-insight-save').onclick = e => saveAiMemo(e.currentTarget, '#AI洞察/' + insightState.title, insightState.text);
+$('#btn-insight-save').onclick = e => saveAiMemo(e.currentTarget, '#AI/寻迹/' + insightState.title, insightState.text);
 
 $('#btn-insight-history').onclick = async () => {
   insightView('history');
@@ -1873,9 +1873,9 @@ $('#btn-insight-history').onclick = async () => {
   try {
     const { notes } = await api('/api/insights/history?limit=30');
     box.replaceChildren();
-    if (!notes.length) { box.textContent = '还没有洞察记录'; return; }
+    if (!notes.length) { box.textContent = '还没有寻迹记录'; return; }
     for (const n of notes) {
-      const name = n.name || 'AI 洞察';
+      const name = n.name || 'AI 寻迹';
       const date = new Date(n.created_at).toLocaleString();
       const el = document.createElement('button');
       el.className = 'history-item';
@@ -2027,13 +2027,13 @@ function ensureMemoMenu() {
   el.className = 'memo-menu';
   el.hidden = true;
   el.innerHTML =
-    '<button data-menu="share">分享</button>' +
+    '<button data-menu="share">分享念卡</button>' +
     '<button data-menu="edit">编辑</button>' +
     '<button data-menu="copy">复制</button>' +
     '<div class="menu-sep"></div>' +
     '<button data-menu="pin">置顶</button>' +
-    '<button data-menu="insight">AI 洞察</button>' +
-    '<button data-menu="related">相关笔记</button>' +
+    '<button data-menu="insight">单篇细读</button>' +
+    '<button data-menu="related">相似笔记</button>' +
     '<button data-menu="comment">批注</button>' +
     '<button data-menu="more" class="menu-more">更多<span class="chev">›</span></button>' +
     '<div class="menu-sub" hidden>' +
@@ -2931,7 +2931,7 @@ document.addEventListener('click', (e) => {
   if (d && d.open) d.close();
 });
 
-/* 点对话框外面的遮罩就关掉（AI 洞察除外：生成中误点会中断请求） */
+/* 点对话框外面的遮罩就关掉（AI 寻迹除外：生成中误点会中断请求） */
 document.querySelectorAll('dialog.dialog').forEach((d) => {
   if (d.id === 'insight') return;
   let armed = false;

@@ -301,7 +301,7 @@ async function handleAi(req, res, kind) {
   try {
     if (kind === 'insight' && !body.memoId) {
       const id = body.perspective || 'default';
-      if (!llm.listInsights().some(p => p.id === id)) throw new Error('请选择有效的洞察任务');
+      if (!llm.listInsights().some(p => p.id === id)) throw new Error('请选择有效的寻迹主题');
       promptKind = 'insights/' + id;
     }
     vars = buildVars(kind, body);
@@ -437,7 +437,7 @@ async function route(req, res) {
           if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
             throw new Error('请选择当前数据目录以外的文件夹');
           }
-          if (['notidea.db', 'notidea.db-wal', 'notidea.db-shm', 'flomo.db', 'files'].some(f => fs.existsSync(path.join(resolved, f)))) {
+          if (fs.readdirSync(resolved).some(name => /^(?:files|.*\.db(?:-wal|-shm)?)$/i.test(name))) {
             throw new Error('目标目录已有数据，请选择空文件夹以免覆盖');
           }
           // 使用一致的 SQLite 快照，所有文件复制成功后再切换启动目录。
@@ -665,7 +665,7 @@ async function route(req, res) {
     }
     if (p === '/api/ai-notes' && req.method === 'GET') return json(res, 200, { notes: dbm.listAiNotes(30) });
 
-    // ---- AI 洞察（视角）----
+    // ---- AI 寻迹（视角）----
     if (p === '/api/insights' && req.method === 'GET') {
       const scope = {
         tag: url.searchParams.get('tag') || '',
@@ -680,8 +680,8 @@ async function route(req, res) {
         const id = kind.slice(9);
         // 旧版多条洞察没有记录来源编号，保留当时使用的名称。
         let name = names.get(id) || llm.retiredInsights[id] || id;
-        if (kind === 'insight') name = '单条洞察';
-        if (id === 'default' && !memo_ids.length) name = '默认洞察';
+        if (kind === 'insight') name = '单篇细读';
+        if (id === 'default' && !memo_ids.length) name = '往期寻迹';
         return { kind, name, memo_ids, content, created_at };
       });
       return json(res, 200, { notes });

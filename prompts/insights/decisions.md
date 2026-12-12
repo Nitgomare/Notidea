@@ -1,6 +1,6 @@
 ---
-name: 选择与取舍
-category: 笔记洞察
+name: 取舍依据
+category: 笔记寻迹
 icon: ⇄
 order: 4
 description: 梳理各个选项的依据和限制

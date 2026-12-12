@@ -72,11 +72,11 @@ if (-not $up) {
     $slug = @($p | Where-Object { $_.name -eq $_.id })
     $other = @($p | Where-Object { $_.category -eq '其它' })
     $missing = @('default','changes','connections','decisions','open-loops','questions' | Where-Object { $_ -notin $p.id })
-    if (!$missing.Count) { Ok '六种洞察任务齐全' } else { Bad ("缺失洞察任务 " + ($missing -join ', ')) }
-    if ($slug.Count -eq 0) { Ok '视角名称都是中文标题' } else { Bad ("有 " + $slug.Count + " 个视角名称退化成文件名，例: " + $slug[0].id) }
-    if ($other.Count -eq 0) { Ok '视角分类都已解析' } else { Bad ("有 " + $other.Count + " 个视角分类是「其它」") }
+    if (!$missing.Count) { Ok '六个寻迹主题齐全' } else { Bad ("缺失寻迹主题 " + ($missing -join ', ')) }
+    if ($slug.Count -eq 0) { Ok '主题名称都是中文标题' } else { Bad ("有 " + $slug.Count + " 个主题名称退化成文件名，例: " + $slug[0].id) }
+    if ($other.Count -eq 0) { Ok '主题分类都已解析' } else { Bad ("有 " + $other.Count + " 个主题分类是「其它」") }
     $noRange = @($p | Where-Object { -not $_.range })
-    if ($noRange.Count -eq 0) { Ok '视角推荐范围都有' } else { Bad ("有 " + $noRange.Count + " 个视角缺 range") }
+    if ($noRange.Count -eq 0) { Ok '主题推荐范围都有' } else { Bad ("有 " + $noRange.Count + " 个主题缺 range") }
   } catch { Bad ("/api/insights 失败: " + $_.Exception.Message) }
 }
 
